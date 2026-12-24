@@ -27,6 +27,37 @@ KNOWN_FILES = {
     "docker-compose.yml": "Services à lancer autour du programme, par exemple la base de données.",
     "flake.nix": "Recette Nix pour fabriquer le programme de façon reproductible.",
 }
+KNOWN_FILES.update({
+    "Dockerfile": "Recette pour emballer le programme dans un conteneur, prêt à lancer.",
+    "Makefile": "Raccourcis de commandes pour fabriquer et vérifier le projet.",
+    "AndroidManifest.xml": "Fiche d'identité de l'application Android : écrans et autorisations demandées.",
+    "Info.plist": "Fiche d'identité de l'application Apple : nom, version, autorisations.",
+    "pom.xml": "Fiche d'identité du projet Java : bibliothèques et étapes de fabrication.",
+})
+# Réglages d'outils : "eslint.config.js", "eslint.config.mjs"...
+KNOWN_CONFIGS = {
+    "eslint": "Réglages de l'outil qui repère les erreurs de style dans le code.",
+    "prettier": "Réglages de l'outil qui met le code en forme.",
+    "tailwind": "Réglages de l'outil qui fournit les styles visuels.",
+    "postcss": "Réglages de l'outil qui prépare les feuilles de style.",
+    "vite": "Réglages de l'outil qui assemble le site.",
+    "vitest": "Réglages de l'outil qui lance les tests.",
+    "playwright": "Réglages des tests qui pilotent un vrai navigateur.",
+    "drizzle": "Réglages de l'outil qui gère la structure de la base de données.",
+    "svelte": "Réglages de Svelte, l'outil qui construit les pages.",
+}
+KNOWN_LANGUAGES = {
+    "Ecore": "Définition d'un modèle : les notions manipulées et leurs liens. Du code en est généré.",
+    "OCL": "Règles de cohérence qu'un modèle doit respecter.",
+    "Xtext": "Grammaire d'un petit langage : ce qu'on a le droit d'écrire.",
+    "Acceleo": "Gabarit qui produit des fichiers à partir d'un modèle.",
+    "Sirius": "Description d'une vue graphique d'un modèle.",
+    "Notebook": "Carnet qui mélange texte, code et résultats.",
+}
+GENERATED_TEXT = "Écrit automatiquement par un outil : rien à y lire ni à y modifier à la main."
+# À partir de ce nombre, les éléments générés d'un dossier tiennent en un seul bloc.
+MIN_GROUPED = 3
+
 KNOWN_FOLDERS = {
     "tests": "Vérifications automatiques que le programme fonctionne comme prévu.",
     "docs": "Documentation et images de présentation.",
@@ -36,7 +67,7 @@ KNOWN_FOLDERS = {
 LOCK_FILES = {"package-lock.json", "go.sum", "flake.lock", "uv.lock", "yarn.lock"}
 
 # Noms de dossiers qui ne disent rien sans leur parent.
-VAGUE_FOLDERS = {"src", "src-gen", "xtend-gen", "main", "java", "app", "lib"}
+VAGUE_FOLDERS = {"(générés)", "src", "src-gen", "xtend-gen", "main", "java", "app", "lib"}
 
 TEST_NAME = re.compile(r"^test_|_test\.\w+$|\.(?:test|spec)\.\w+$|Tests?\.\w+$|^tests\.\w+$")
 TEST_FOLDER = re.compile(r"^(?:tests?|__tests__|e2e|androidTest)$|Tests$|\.tests$", re.I)
@@ -48,6 +79,7 @@ ROLES = {
     "core": ("Cœur", "Fichiers intermédiaires : ils s'appuient sur le socle et servent à l'assemblage."),
     "base": ("Socle", "Les fondations : beaucoup s'en servent, et ils n'ont besoin d'aucun autre fichier du projet."),
     "test": ("Tests", "Vérifications automatiques que le programme fonctionne comme prévu."),
+    "generated": ("Généré", "Code écrit par des outils à partir d'autres fichiers : inutile de le lire pour comprendre."),
     "alone": ("À part", "Documentation, réglages et fichiers sans lien détecté avec les autres."),
 }
 
@@ -61,17 +93,34 @@ def explain(node, descriptions):
     """Texte et provenance : ce que Claude a écrit, sinon l'en-tête du fichier, sinon l'usage courant."""
     if node["path"] in descriptions:
         return descriptions[node["path"]], "claude"
+    if is_generated(node):
+        return GENERATED_TEXT, "known"
     if node.get("doc"):
         return node["doc"], "header"
-    known = KNOWN_FILES.get(node["name"]) if node["type"] == "file" else KNOWN_FOLDERS.get(node["name"].lower())
+    if node["type"] == "file":
+        tool = re.match(r"(\w+)\.config\.\w+$", node["name"])
+        known = (KNOWN_FILES.get(node["name"]) or KNOWN_CONFIGS.get(tool.group(1) if tool else "")
+                 or KNOWN_LANGUAGES.get(node.get("language")))
+    else:
+        known = KNOWN_FOLDERS.get(node["name"].lower())
     return (known, "known") if known else ("", "none")
 
 
 def files_of(node):
     if node["type"] == "file":
-        shown = (node["language"] or node["name"] in KNOWN_FILES) and node["name"] not in LOCK_FILES
+        shown = (node.get("language") or node["name"] in KNOWN_FILES) and node["name"] not in LOCK_FILES
         return [node] if shown else []
     return [file for child in node["children"] for file in files_of(child)]
+
+
+def is_generated(node):
+    """Un dossier est généré si tous ses fichiers le sont."""
+    files = files_of(node)
+    return bool(files) and all(file.get("generated") for file in files)
+
+
+def written_count(node):
+    return sum(not file.get("generated") for file in files_of(node))
 
 
 def shown_children(folder):
@@ -79,6 +128,12 @@ def shown_children(folder):
     children = [node for node in folder["children"] if files_of(node)]
     if len(children) == 1 and children[0]["type"] == "dir":
         return shown_children(children[0])
+    generated = [node for node in children if is_generated(node)]
+    if MIN_GROUPED <= len(generated) < len(children):
+        parent = posixpath.dirname(generated[0]["path"])
+        group = {"name": "(générés)", "path": f"{parent}/(générés)", "base": parent, "type": "dir",
+                 "children": generated}
+        children = [node for node in children if not is_generated(node)] + [group]
     return children
 
 
@@ -87,10 +142,10 @@ def choose_blocks(tree):
     blocks = [node for node in tree if files_of(node)]
     closed = set()
     while True:
-        folders = [n for n in blocks if n["type"] == "dir" and n["path"] not in closed]
+        folders = [n for n in blocks if n["type"] == "dir" and n["path"] not in closed and not is_generated(n)]
         if not folders:
             return blocks
-        biggest = max(folders, key=lambda n: len(files_of(n)))
+        biggest = max(folders, key=written_count)
         children = shown_children(biggest)
         if len(blocks) - 1 + len(children) > MAX_BLOCKS:
             closed.add(biggest["path"])
@@ -175,8 +230,8 @@ def describe_block(node, role, descriptions):
     if node["type"] == "dir":
         block["fileCount"] = len(files)
         block["files"] = [
-            {"name": posixpath.relpath(file["path"], node["path"]), "text": explain(file, descriptions)[0]}
-            for file in files[:MAX_LISTED_FILES]
+            {"name": posixpath.relpath(file["path"], node.get("base", node["path"])), "text": explain(file, descriptions)[0]}
+            for file in sorted(files, key=lambda f: f.get("generated", False))[:MAX_LISTED_FILES]
         ]
     return block
 
@@ -215,6 +270,16 @@ def role_zones(roles):
     return zones
 
 
+def separate_generated(zones, generated):
+    """Met les blocs générés dans une zone à eux, la dernière."""
+    if not generated:
+        return zones
+    kept = [{**zone, "blocks": [path for path in zone["blocks"] if path not in generated]} for zone in zones]
+    title, text = ROLES["generated"]
+    return [zone for zone in kept if zone["blocks"]] + [
+        {"id": "zone:generated", "title": title, "path": "", "text": text, "blocks": sorted(generated)}]
+
+
 def all_folders(nodes):
     for node in nodes:
         if node["type"] == "dir":
@@ -231,9 +296,10 @@ def build_model(data, descriptions):
     # Presque tout dans un même dossier : le rangement par dossier n'expliquerait rien.
     if links and max(len(zone["blocks"]) for zone in zones) > len(nodes) / 2:
         zones = role_zones(roles)
+    zones = separate_generated(zones, {node["path"] for node in nodes if is_generated(node)})
     return {
         "zones": zones,
         "blocks": [describe_block(node, roles[node["path"]], descriptions) for node in nodes],
         "links": [{"from": a, "to": b, "kind": "test" if roles[a] == "test" else "code"} for a, b in links],
-        "roles": [{"id": role, "title": title} for role, (title, _) in ROLES.items() if role != "alone"],
+        "roles": [{"id": role, "title": title} for role, (title, _) in ROLES.items() if role not in ("alone", "generated")],
     }

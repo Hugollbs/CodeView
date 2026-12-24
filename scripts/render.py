@@ -108,6 +108,7 @@ def render(data, notes=None):
 def undescribed(data, descriptions):
     """Fichiers et blocs-dossiers affichés sans aucune explication : ce qu'il reste à décrire."""
     folders = [node for node in choose_blocks(data["tree"]) if node["type"] == "dir"]
+    # Un fichier généré reçoit une explication d'office : inutile de le réclamer.
     files = [file for node in data["tree"] for file in files_of(node)]
     return [node["path"] for node in folders + files if not explain(node, descriptions)[0]]
 

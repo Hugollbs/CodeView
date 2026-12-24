@@ -5,11 +5,14 @@ import argparse
 import ast
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from links import find_links, header_comment
+from links import clean_comment, find_links, header_comment
+from summary import summarize
 
 IGNORED_DIRS = {
     "__pycache__", "node_modules", "vendor", "venv", "env",
@@ -23,8 +26,25 @@ LANGUAGES = {
     ".go": "Go", ".swift": "Swift", ".kt": "Kotlin", ".ml": "OCaml",
     ".rb": "Ruby", ".php": "PHP", ".sh": "Shell", ".html": "HTML",
     ".svelte": "Svelte", ".css": "CSS", ".sql": "SQL", ".nix": "Nix", ".md": "Markdown",
+    ".mjs": "JavaScript", ".cjs": "JavaScript", ".kts": "Kotlin", ".ipynb": "Notebook", ".tex": "LaTeX",
+    ".ecore": "Ecore", ".ocl": "OCL", ".xtext": "Xtext", ".xtend": "Xtend", ".mtl": "Acceleo",
+    ".odesign": "Sirius", ".atl": "ATL",
     ".json": "JSON", ".yml": "YAML", ".yaml": "YAML", ".toml": "TOML",
 }
+
+# Programme nommé sur la première ligne d'un script sans extension.
+INTERPRETERS = re.compile(rb"^#!.*?\b(?:(python)|(node)|((?:ba|z|da)?sh))")
+
+# Dossiers où les outils écrivent leur code, et mentions qu'ils laissent dans un commentaire.
+GENERATED_FOLDERS = {"src-gen", "xtend-gen", "generated", "__generated__"}
+GENERATED_MARK = re.compile(
+    r"^[ \t]*(?:/?\*+|//+|#+|<!--|--)[ \t]*(?:@generated\b|.*\b(?:do not edit|auto-?generated|généré automatiquement)\b)",
+    re.I | re.M)
+GENERATED_HEAD = 6_000
+
+# Leur contenu n'est jamais lu, même pour en tirer un commentaire.
+SENSITIVE = re.compile(r"secret|credential|keystore|token|password", re.I)
+DATA_LANGUAGES = {"JSON", "YAML", "TOML"}
 
 MAX_COUNTED_BYTES = 1_000_000
 
@@ -81,6 +101,73 @@ def count_lines(path):
     return len(data.splitlines())
 
 
+def language_of(path):
+    language = LANGUAGES.get(path.suffix.lower())
+    if language or path.suffix:
+        return language
+    try:
+        with open(path, "rb") as file:
+            found = INTERPRETERS.match(file.read(100))
+    except OSError:
+        return None
+    return ("Python", "JavaScript", "Shell")[found.lastindex - 1] if found else None
+
+
+def ignored_by_git(root, paths):
+    """Chemins que le .gitignore écarte ; aucun hors d'un dépôt ou sans git."""
+    try:
+        # Sans -v, un fichier suivi malgré le .gitignore n'est pas renvoyé.
+        result = subprocess.run(["git", "-C", str(root), "check-ignore", "-z", "--stdin"],
+                                input="\0".join(paths).encode(errors="surrogateescape"), capture_output=True)
+    except OSError:
+        return set()
+    if result.returncode != 0:
+        return set()
+    return set(result.stdout.decode(errors="surrogateescape").split("\0")) - {""}
+
+
+def without(nodes, ignored):
+    """Arbre sans les fichiers écartés ni les dossiers qu'ils laissent vides."""
+    kept = []
+    for node in nodes:
+        if node["path"] in ignored:
+            continue
+        if node["type"] == "dir" and node["children"]:
+            node = {**node, "children": without(node["children"], ignored)}
+            if not node["children"]:
+                continue
+        kept.append(node)
+    return kept
+
+
+def drop_ignored(root, tree, warnings):
+    files = [node["path"] for node in iter_files(tree)]
+    ignored = ignored_by_git(root, files)
+    # Tout est écarté : le projet est lui-même un dossier ignoré d'un dépôt plus grand.
+    if not ignored or len(ignored) == len(files):
+        return tree
+    warnings.append(f"Fichiers ignorés par git, non montrés : {len(ignored)}")
+    return without(tree, ignored)
+
+
+def is_generated(path, text):
+    if GENERATED_FOLDERS.intersection(path.split("/")[:-1]):
+        return True
+    # "@generated NOT" : convention d'Eclipse pour un code généré puis repris à la main.
+    return bool(GENERATED_MARK.search(text[:GENERATED_HEAD])) and "@generated NOT" not in text
+
+
+def notebook_comment(text):
+    """Premier texte rédigé d'un notebook."""
+    try:
+        cells = json.loads(text)["cells"]
+        texts = ["".join(cell["source"]) for cell in cells if cell["cell_type"] == "markdown"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    paragraphs = [part for text in texts for part in text.split("\n\n") if not part.lstrip().startswith("#")]
+    return clean_comment(paragraphs[0]) if paragraphs else None
+
+
 def is_ignored(path):
     # Les liens symboliques sont écartés pour ne pas boucler ni sortir du projet.
     if path.name.startswith(".") or path.is_symlink():
@@ -106,10 +193,12 @@ def scan_tree(directory, root, warnings):
         node = {"name": entry.name, "path": entry.relative_to(root).as_posix()}
         if entry.is_dir():
             node["type"] = "dir"
+            if (entry / ".git").exists():
+                node["repository"] = True
             node["children"] = scan_tree(entry, root, warnings)
         elif entry.is_file():
             node["type"] = "file"
-            node["language"] = LANGUAGES.get(entry.suffix.lower())
+            node["language"] = language_of(entry)
             node["lines"] = count_lines(entry)
         else:
             warnings.append(f"Entrée illisible : {node['path']}")
@@ -126,12 +215,25 @@ def iter_files(nodes):
             yield node
 
 
+def iter_folders(nodes):
+    for node in nodes:
+        if node["type"] == "dir":
+            yield node
+            yield from iter_folders(node["children"])
+
+
 def module_names(path):
     """Découpe 'pkg/mod.py' en ('pkg', 'mod') ; un __init__.py désigne son dossier."""
     parts = path[: -len(".py")].split("/")
     if parts[-1] == "__init__":
         parts.pop()
     return tuple(parts)
+
+
+def changes_import_path(tree):
+    """Vrai si le programme modifie sys.path : ses imports peuvent viser n'importe quel dossier."""
+    return any(isinstance(node, ast.Attribute) and node.attr == "path"
+               and isinstance(node.value, ast.Name) and node.value.id == "sys" for node in ast.walk(tree))
 
 
 def imported_names(tree, importer):
@@ -175,6 +277,9 @@ def find_dependencies(root, files, warnings):
     python_files = [f["path"] for f in files if f["path"].endswith(".py")]
     modules = {module_names(path): path for path in python_files}
     packages = {module_names(p) for p in python_files if p.split("/")[-1] == "__init__.py"}
+    by_name = {}
+    for path in python_files:
+        by_name.setdefault(module_names(path)[-1:], []).append(path)
     links = set()
     for path in python_files:
         try:
@@ -182,8 +287,14 @@ def find_dependencies(root, files, warnings):
         except (OSError, SyntaxError, ValueError) as error:
             warnings.append(f"Imports non analysés : {path} ({type(error).__name__})")
             continue
+        free_path = changes_import_path(tree)
         for candidates, relative in imported_names(tree, path):
             target = resolve(candidates, relative, path, modules, packages)
+            if not target and free_path and not relative:
+                # Un seul fichier de ce nom dans le projet : c'est forcément lui.
+                same_name = by_name.get(candidates[-1][:1], [])
+                standard = candidates[-1][0] in getattr(sys, "stdlib_module_names", ())
+                target = same_name[0] if len(same_name) == 1 and not standard else None
             if target and target != path:
                 links.add((path, target))
     return [{"from": a, "to": b} for a, b in sorted(links)]
@@ -193,6 +304,8 @@ def read_sources(root, files):
     """Texte des fichiers lisibles : ceux dont on a pu compter les lignes."""
     sources = {}
     for node in files:
+        if node["language"] in DATA_LANGUAGES and SENSITIVE.search(node["name"]):
+            continue
         if node["lines"] is not None and (node["language"] or node["name"] == "go.mod"):
             try:
                 text = (root / node["path"]).read_text(encoding="utf-8", errors="replace")
@@ -207,7 +320,11 @@ def scan(root):
     if not root.is_dir():
         raise NotADirectoryError(f"Ce n'est pas un dossier : {root}")
     warnings = []
-    tree = scan_tree(root, root, warnings)
+    tree = drop_ignored(root, scan_tree(root, root, warnings), warnings)
+    repositories = [node["path"] for node in iter_folders(tree) if node.get("repository")]
+    if len(repositories) > 1:
+        warnings.append(f"{len(repositories)} dépôts git indépendants : une page par dépôt serait plus claire "
+                        f"({', '.join(repositories)})")
     files = list(iter_files(tree))
     languages = {}
     for node in files:
@@ -215,9 +332,16 @@ def scan(root):
             languages[node["language"]] = languages.get(node["language"], 0) + 1
     sources = read_sources(root, files)
     for node in files:
+        if node["path"] not in sources:
+            continue
+        text = sources[node["path"]][1]
+        if is_generated(node["path"], text):
+            node["generated"] = True
+        elif node["language"] == "Notebook":
+            node["doc"] = notebook_comment(text)
         # Un Markdown commence par un titre et un JSON n'a pas de commentaire.
-        if node["path"] in sources and node["language"] not in ("Markdown", "JSON"):
-            node["doc"] = header_comment(sources[node["path"]][1])
+        elif node["language"] not in ("Markdown", "JSON", "LaTeX"):
+            node["doc"] = header_comment(text)
     dependencies = find_dependencies(root, files, warnings)
     dependencies += [{"from": a, "to": b} for a, b in find_links(sources)]
     return {
@@ -241,6 +365,7 @@ def main(argv=None):
         text = json.dumps(result, ensure_ascii=False, indent=2)
         if args.output:
             write_output(args.output, text, is_scan)
+            print(summarize(result))
         else:
             print(text)
     except (OSError, ValueError) as error:

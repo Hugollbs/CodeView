@@ -59,6 +59,16 @@ class ModelTest(unittest.TestCase):
         placed = [path for zone in result["zones"] for path in zone["blocks"]]
         self.assertEqual(sorted(placed), sorted(b["id"] for b in result["blocks"]))
 
+    def test_generated_folders_share_one_block_in_their_own_zone(self):
+        tree = make_tree(["m/hand/a.java", "m/hand/b.java", "m/g1/x.java", "m/g2/y.java", "m/g3/z.java", "main.py"])
+        for module in tree[0]["children"] if tree[0]["type"] == "dir" else tree[1]["children"]:
+            if module["name"].startswith("g"):
+                module["children"][0]["generated"] = True
+        result = model.build_model({"tree": tree, "dependencies": []}, {})
+        group = next(b for b in result["blocks"] if b["id"] == "m/(générés)")
+        self.assertEqual([f["name"] for f in group["files"]], ["g1/x.java", "g2/y.java", "g3/z.java"])
+        self.assertEqual((result["zones"][-1]["title"], result["zones"][-1]["blocks"]), ("Généré", ["m/(générés)"]))
+
     def test_import_cycle_does_not_block_the_layout(self):
         result = build(["a.py", "b.py"], [("a.py", "b.py"), ("b.py", "a.py")])
         self.assertEqual(len(result["blocks"]), 2)

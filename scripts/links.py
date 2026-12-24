@@ -41,6 +41,17 @@ NOT_A_DESCRIPTION = re.compile(
 GO_DECLARED = re.compile(r"^(?:func|type|var|const)\s+([A-Z]\w*)", re.M)
 GO_IMPORT = re.compile(r'^\s*(?:import\s+)?(?:(\w+)\s+)?"([^"\n]+)"', re.M)
 
+# Fonctions et variables visibles partout dans le module (Swift) ou le dossier (Go), sans import.
+FREE_NAMES = {
+    "Swift": re.compile(r"^(?:(?:@\w+|public|internal)[ \t]+)*(?:func|let|var)[ \t]+([a-z]\w{2,})", re.M),
+    "Go": re.compile(r"^(?:func|type|var|const)[ \t]+(\w{3,})", re.M),
+}
+LOCAL_NAME = re.compile(r"\b(?:let|var|func|for|case|const|type)\s+(\w+)|\b(\w+)(?:\s*,\s*\w+)*\s*:=|\b(\w+)\s*:(?!=)")
+
+# Un programme cite le fichier qu'il lance ou qu'il lit.
+QUOTED_FILE = re.compile(r"""["']([\w./-]+\.\w+)["']""")
+SHELL_FILE = re.compile(r"(?<![\w./-])((?:\$\w+/|\$\{\w+\}/)?[\w./-]+\.\w+)")
+
 COMMENT_LINE = re.compile(r"^[ \t]*(?://|/?\*|#(?!include)).*$", re.M)
 COMMENT_BLOCK = re.compile(r"^[ \t]*/\*.*?\*/|<!--.*?-->", re.M | re.S)
 STRINGS_AND_COMMENTS = re.compile(r'"(?:\\.|[^"\\\n])*"|//.*|/\*[\s\S]*?\*/')
@@ -142,6 +153,51 @@ def type_links(sources):
             yield path, owner
 
 
+def free_name_links(sources):
+    """Relie l'usage d'une fonction ou d'une variable globale au seul fichier qui la déclare."""
+    owners, cleaned = {}, {}
+    for path, (language, text) in sources.items():
+        if language in FREE_NAMES:
+            # En Go, la visibilité sans import s'arrête au dossier.
+            scope = language, posixpath.dirname(path) if language == "Go" else ""
+            cleaned[path] = scope, STRINGS_AND_COMMENTS.sub(" ", text)
+            for name in FREE_NAMES[language].findall(cleaned[path][1]):
+                owners.setdefault((scope, name), set()).add(path)
+    for path, (scope, text) in cleaned.items():
+        # Un nom redéclaré ici (variable, paramètre) masque celui de l'autre fichier.
+        local = {name for names in LOCAL_NAME.findall(text) for name in names if name}
+        for word in set(re.findall(r"(?<![.\w])[A-Za-z]\w{2,}", text)) - local:
+            files = owners.get((scope, word), ())
+            if len(files) != 1:
+                continue
+            owner = next(iter(files))
+            # En Go, un programme ne voit pas ce que déclarent les fichiers de test.
+            if owner.endswith("_test.go") and not path.endswith("_test.go"):
+                continue
+            yield path, owner
+
+
+def mention_links(sources):
+    """Relie un programme Python ou Shell aux programmes du projet dont il écrit le nom."""
+    by_name = {}
+    for path, (language, _) in sources.items():
+        if language not in ("Markdown", "JSON", "TOML", "YAML"):
+            by_name.setdefault(posixpath.basename(path), []).append(path)
+    for path, (language, text) in sources.items():
+        pattern = {"Python": QUOTED_FILE, "Shell": SHELL_FILE}.get(language)
+        if not pattern:
+            continue
+        for name in set(pattern.findall(COMMENT_LINE.sub("", text))):
+            name = re.sub(r"^\$\{?\w+\}?/", "", name)
+            exact = (posixpath.normpath(posixpath.join(posixpath.dirname(path), name)), posixpath.normpath(name))
+            target = next((candidate for candidate in exact if candidate in sources), None)
+            same_name = by_name.get(posixpath.basename(name), [])
+            if not target and len(same_name) == 1:
+                target = same_name[0]
+            if target in same_name:
+                yield path, target
+
+
 def go_links(sources, go_modules):
     """Relie paquet.Nom au fichier du paquet qui déclare Nom. go_modules : dossier -> nom de module."""
     declared = {}
@@ -165,7 +221,7 @@ def go_links(sources, go_modules):
 
 def find_links(sources):
     """sources : chemin -> (langage, texte). Renvoie des couples (de, vers) triés."""
-    links = set(type_links(sources))
+    links = {*type_links(sources), *free_name_links(sources), *mention_links(sources)}
     for path, (language, text) in sources.items():
         links.update((path, target) for target in path_links(path, language, text, sources))
     go_modules = {}
