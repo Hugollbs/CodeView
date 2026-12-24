@@ -37,15 +37,17 @@ Produit une page HTML qui explique l'utilité des fichiers d'un projet à un lec
    - Une phrase courte, dans la langue de l'utilisateur, sans jargon ; si un mot technique est inévitable, explique-le.
    - N'affirme que ce que tu as lu. Le champ `doc` contient l'en-tête écrit par l'auteur : il s'affiche tout seul, ne le remplace que s'il est trop technique ou dans une autre langue.
 
-4. Génère la page :
+4. Génère la page à la racine du projet analysé, sauf si l'utilisateur demande un autre endroit :
 
    ```bash
    python3 <skill>/scripts/render.py <tmp>/scan.json -d <tmp>/descriptions.json -o <projet>/architecture.html
    ```
 
+   Dans un dépôt git, la commande écarte la page de git (règle ajoutée à `.git/info/exclude`, propre à ce clone, sans modifier les fichiers du projet). N'ajoute `--suivre` que si l'utilisateur veut commiter la page. Si la commande signale que la page est déjà suivie, transmets le message : ne lance pas `git rm` toi-même.
+
    La commande liste les fichiers et dossiers sans explication. Complète `descriptions.json` et relance-la, au moins jusqu'à ce que chaque dossier et chaque fichier important soit décrit.
 
-5. Donne à l'utilisateur le chemin de la page et signale les avertissements de `scan.json`.
+5. Donne à l'utilisateur le chemin de la page, dis-lui si elle est ignorée par git et signale les avertissements de `scan.json`.
 
 ## Limites à annoncer
 

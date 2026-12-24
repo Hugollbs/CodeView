@@ -30,6 +30,8 @@ python3 scripts/scan.py <projet> -o /tmp/codeview-scan.json
 python3 scripts/render.py /tmp/codeview-scan.json -o architecture.html
 ```
 
+La page rangée dans un dépôt git en est automatiquement écartée, par une règle dans `.git/info/exclude` (locale, jamais commitée). L'option `--suivre` désactive ce comportement.
+
 ## Tests
 
 ```bash

@@ -7,6 +7,7 @@ import sys
 from html import escape
 from pathlib import Path
 
+from git_exclude import exclude_from_git
 from model import build_model, choose_blocks, explain, files_of
 from scan import GENERATOR, PAGE_HEADER, is_page, write_output
 
@@ -120,6 +121,7 @@ def main(argv=None):
     parser.add_argument("scan", help="fichier JSON produit par scan.py")
     parser.add_argument("-d", "--descriptions", help="fichier JSON des descriptions")
     parser.add_argument("-o", "--output", required=True, help="page HTML à écrire")
+    parser.add_argument("--suivre", action="store_true", help="laisser git suivre la page (ignorée par défaut)")
     args = parser.parse_args(argv)
     try:
         data = json.loads(Path(args.scan).read_text(encoding="utf-8"))
@@ -132,6 +134,10 @@ def main(argv=None):
     except RecursionError:
         sys.exit("Dossiers trop imbriqués pour être affichés.")
     print(args.output)
+    if not args.suivre:
+        message = exclude_from_git(args.output)
+        if message:
+            print(message)
     missing = undescribed(data, (notes or {}).get("paths", {}))
     if missing:
         print(f"{len(missing)} éléments sans explication :", *missing, sep="\n  ")
