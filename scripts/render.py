@@ -7,12 +7,14 @@ import sys
 from html import escape
 from pathlib import Path
 
-from scan import PAGE_HEADER, is_page, write_output
+from scan import GENERATOR, PAGE_HEADER, is_page, write_output
 
 MAX_FILE_NODES = 30
-BOX_WIDTH, BOX_HEIGHT = 200, 48
-COLUMN_GAP, ROW_GAP, MARGIN = 90, 18, 10
-MAX_LABEL = 26
+BOX_WIDTH, BOX_HEIGHT = 180, 48
+COLUMN_GAP, ROW_GAP, MARGIN = 60, 18, 10
+# Creux d'une flèche qui saute des colonnes, pour passer sous les boîtes.
+DETOUR = 56
+MAX_LABEL = 23
 
 CSS = """
 :root { --bg: #fbfaf8; --card: #fff; --text: #1d1d1f; --muted: #6b6b70;
@@ -52,9 +54,11 @@ def graph_of(data):
     def folder(path):
         return path.rsplit("/", 1)[0] if "/" in path else "."
 
-    edges = sorted({(folder(a), folder(b)) for a, b in edges if folder(a) != folder(b)})
-    nodes = sorted({name for edge in edges for name in edge})
-    return nodes, edges
+    grouped = sorted({(folder(a), folder(b)) for a, b in edges if folder(a) != folder(b)})
+    if not grouped:
+        # Tout est dans un même dossier : un grand schéma vaut mieux qu'un schéma vide.
+        return nodes, edges
+    return sorted({name for edge in grouped for name in edge}), grouped
 
 
 def back_edges(nodes, edges):
@@ -106,7 +110,7 @@ def render_graph(data):
         position[node] = (MARGIN + column[node] * (BOX_WIDTH + COLUMN_GAP),
                           MARGIN + row * (BOX_HEIGHT + ROW_GAP))
     width = 2 * MARGIN + (max(rows) + 1) * (BOX_WIDTH + COLUMN_GAP) - COLUMN_GAP
-    height = 2 * MARGIN + max(rows.values()) * (BOX_HEIGHT + ROW_GAP) - ROW_GAP
+    height = 2 * MARGIN + max(rows.values()) * (BOX_HEIGHT + ROW_GAP) - ROW_GAP + DETOUR
     parts = [
         f"<svg width='{width}' height='{height}' viewBox='0 0 {width} {height}' "
         "role='img' aria-label='Schéma des dépendances'>",
@@ -118,8 +122,9 @@ def render_graph(data):
         x2, y2 = position[target][0], position[target][1] + BOX_HEIGHT / 2
         bend = COLUMN_GAP / 2
         kind = "link cycle" if (source, target) in cycles else "link"
+        sag = DETOUR if column[target] - column[source] > 1 else 0
         parts.append(f"<path class='{kind}' marker-end='url(#arrow)' "
-                     f"d='M{x1} {y1}C{x1 + bend} {y1} {x2 - bend} {y2} {x2} {y2}'/>")
+                     f"d='M{x1} {y1}C{x1 + bend} {y1 + sag} {x2 - bend} {y2 + sag} {x2} {y2}'/>")
     for node in nodes:
         x, y = position[node]
         folder, _, name = node.rpartition("/")
@@ -161,8 +166,21 @@ def total_lines(nodes):
                for n in nodes)
 
 
+def check_notes(notes):
+    if not isinstance(notes, dict) or set(notes) - {"summary", "paths"}:
+        raise ValueError("Descriptions : un objet avec les seules clés summary et paths est attendu.")
+    paths = notes.get("paths", {})
+    if not isinstance(notes.get("summary", ""), str):
+        raise ValueError("Descriptions : summary doit être un texte.")
+    if not isinstance(paths, dict) or not all(isinstance(v, str) for v in paths.values()):
+        raise ValueError("Descriptions : paths doit associer un texte à chaque chemin.")
+
+
 def render(data, notes=None):
-    notes = notes or {}
+    notes = {} if notes is None else notes
+    check_notes(notes)
+    if not isinstance(data, dict) or data.get("generator") != GENERATOR:
+        raise ValueError("Ce JSON n'a pas été produit par scan.py.")
     descriptions = notes.get("paths", {})
     unknown = sorted(set(descriptions) - set(all_paths(data["tree"])))
     if unknown:
@@ -214,6 +232,8 @@ def main(argv=None):
         write_page(args.output, render(data, notes))
     except (OSError, ValueError) as error:
         sys.exit(str(error))
+    except RecursionError:
+        sys.exit("Projet trop profond ou chaîne d'imports trop longue pour être dessiné.")
     print(args.output)
 
 

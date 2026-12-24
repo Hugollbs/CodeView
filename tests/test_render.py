@@ -10,6 +10,7 @@ import render  # noqa: E402
 
 def project(tree=(), dependencies=()):
     return {
+        "generator": "CodeView",
         "name": "demo",
         "tree": list(tree),
         "file_count": len(tree),
@@ -52,6 +53,19 @@ class RenderTest(unittest.TestCase):
         nodes, edges = render.graph_of(project(dependencies=links))
         self.assertEqual(nodes, ["app", "lib"])
         self.assertEqual(edges, [("app", "lib")])
+
+    def test_large_flat_folder_keeps_its_graph(self):
+        links = [(f"f{i}.py", f"f{i + 1}.py") for i in range(35)]
+        nodes, edges = render.graph_of(project(dependencies=links))
+        self.assertEqual((len(nodes), len(edges)), (36, 35))
+
+    def test_malformed_input_is_a_clear_error(self):
+        bad = [[1], {"sumary": "x"}, {"summary": 3}, {"paths": None}, {"paths": ["a"]}]
+        for notes in bad:
+            with self.assertRaises(ValueError, msg=repr(notes)):
+                render.render(project(), notes)
+        with self.assertRaises(ValueError):
+            render.render({})
 
     def test_foreign_file_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as root:
