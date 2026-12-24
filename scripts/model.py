@@ -55,6 +55,7 @@ KNOWN_LANGUAGES = {
     "Notebook": "Carnet qui mélange texte, code et résultats.",
 }
 GENERATED_TEXT = "Écrit automatiquement par un outil : rien à y lire ni à y modifier à la main."
+SENSITIVE_TEXT = "Fichier au nom sensible : CodeView n'en a pas relevé le contenu."
 # À partir de ce nombre, les éléments générés d'un dossier tiennent en un seul bloc.
 MIN_GROUPED = 3
 
@@ -93,6 +94,8 @@ def explain(node, descriptions):
     """Texte et provenance : ce que Claude a écrit, sinon l'en-tête du fichier, sinon l'usage courant."""
     if node["path"] in descriptions:
         return descriptions[node["path"]], "claude"
+    if node.get("sensitive"):
+        return SENSITIVE_TEXT, "known"
     if is_generated(node):
         return GENERATED_TEXT, "known"
     if node.get("doc"):

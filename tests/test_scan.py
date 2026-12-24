@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -85,6 +86,49 @@ class ProjectFactsTest(unittest.TestCase):
         # Un projet entièrement ignoré par un dépôt plus grand reste analysable.
         self.assertEqual(len(self.files(self.scan({**files, ".gitignore": "*\n"}, git=True))), 4)
 
+    def test_submodule_keeps_the_ignore_rules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, library = Path(folder) / "p", Path(folder) / "lib"
+            make_project(library, {"l.py": ""})
+            make_project(root, {".gitignore": "cache/\n", "a.py": "", "cache/z.py": ""})
+            def git(where, *args):
+                subprocess.run(["git", "-C", str(where), "-c", "protocol.file.allow=always", "-c", "user.name=t",
+                                "-c", "user.email=t@example.com", *args], check=True, capture_output=True)
+            for where in (library, root):
+                git(where, "init", "-q")
+            git(library, "add", ".")
+            git(library, "commit", "-qm", "x")
+            for name in ("one", "two"):
+                git(root, "submodule", "add", str(library), name)
+            result = scan.scan(root)
+        self.assertEqual(sorted(self.files(result)), ["a.py", "one/l.py", "two/l.py"])
+        self.assertEqual(result["warnings"], ["Fichiers ignorés par git, non montrés : 1"])
+
+    def test_repositories_in_a_plain_folder_use_their_own_rules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            make_project(folder, {"r/.gitignore": "x.py\n", "r/x.py": "", "r/a.py": ""})
+            subprocess.run(["git", "init", "-q", str(Path(folder) / "r")], check=True)
+            self.assertEqual(sorted(self.files(scan.scan(folder))), ["r/a.py"])
+
+    def test_missing_git_is_reported(self):
+        with mock.patch.object(scan.subprocess, "run", side_effect=FileNotFoundError):
+            result = self.scan({".git/HEAD": "", "a.py": ""})
+        self.assertIn("n'a pas pu être appliqué", result["warnings"][0])
+
+    def test_handwritten_code_that_mentions_generation(self):
+        files = self.files(self.scan({
+            "README.md": "* Auto-generated API client", "m.py": "# auto-generated primary key\nid = 1",
+            "t.sql": "-- auto-generated id\n", "c.yml": "# Settings. Do not edit in production without review\n",
+            "g.py": '# Header "DO NOT EDIT" added to every output\n',
+        }))
+        self.assertEqual([path for path, node in files.items() if node.get("generated")], [])
+
+    def test_broken_notebook_does_not_stop_the_scan(self):
+        half = '{"cells": [{"cell_type": "markdown", "source": ["Un texte \\ud83d coupé"]}]}'
+        files = self.files(self.scan({"deep.ipynb": "[" * 200_000, "half.ipynb": half}))
+        self.assertIsNone(files["deep.ipynb"]["doc"])
+        json.dumps(files, ensure_ascii=False).encode("utf-8")
+
     def test_generated_code_is_recognised(self):
         files = self.files(self.scan({
             "A.java": "/**\n * @generated\n */\nclass A {}",
@@ -101,16 +145,18 @@ class ProjectFactsTest(unittest.TestCase):
         files = self.files(self.scan({
             "deploy": "#!/usr/bin/env bash\n# Met le site en ligne.\n", "tool": "#!/usr/bin/env python3\n", "data": "x",
             "n.ipynb": notebook, "bad.ipynb": "{", "m.ecore": "<x/>",
+            "a.mtl": "[module a('x')]", "b.mtl": "newmtl Mat",
         }))
         self.assertEqual({path: node["language"] for path, node in files.items()},
                          {"deploy": "Shell", "tool": "Python", "data": None, "n.ipynb": "Notebook",
-                          "bad.ipynb": "Notebook", "m.ecore": "Ecore"})
+                          "bad.ipynb": "Notebook", "m.ecore": "Ecore", "a.mtl": "Acceleo", "b.mtl": None})
         self.assertEqual(files["deploy"]["doc"], "Met le site en ligne.")
         self.assertEqual(files["n.ipynb"]["doc"], "Compare deux calculs.")
 
     def test_comment_of_a_secret_file_is_not_read(self):
-        files = self.files(self.scan({"secrets.yml": "# mot de passe : 1234\n", "ci.yml": "# Lance les tests\n"}))
-        self.assertNotIn("doc", files["secrets.yml"])
+        names = ("secrets.yml", "secrets/prod.yml", "secrets.sh", "credentials.py", "apikey.toml")
+        files = self.files(self.scan({**dict.fromkeys(names, "# mot de passe : 1234\n"), "ci.yml": "# Lance les tests\n"}))
+        self.assertNotIn("1234", json.dumps([files[name] for name in names]))
         self.assertEqual(files["ci.yml"]["doc"], "Lance les tests")
 
     def test_several_repositories_are_reported(self):
@@ -220,6 +266,27 @@ class DependenciesTest(unittest.TestCase):
             "web/d.go": "package web\nfunc x() { helper() }",
         })
         self.assertEqual(links, [("Run.swift", "Log.swift"), ("db/a.go", "db/b.go"), ("db/a_test.go", "db/a.go")])
+
+    def test_common_names_do_not_create_links(self):
+        links, _ = self.links({
+            "main.go": "package main\nfunc main() { run() }", "run.go": "package main\nfunc run() { x := `helper` }",
+            "helper.go": "package main\nfunc helper() {}",
+            "Package.swift": "let package = Package()", "V.swift": "let version = 1\nfunc item() {}",
+            "A.swift": 'package func hello() {}\nlet t = """\nversion\n"""',
+            "B.swift": "func f() { let (a, version) = h(); xs.map { item in item.id } }",
+            "i.sh": "#!/bin/sh\ncurl https://bun.sh/install.sh | sh\nsource /etc/env.sh\n", "install.sh": "", "lib/env.sh": "",
+        })
+        self.assertEqual(links, [("main.go", "run.go")])
+
+    def test_large_data_table_is_fast(self):
+        start = time.perf_counter()
+        self.links({"t.go": "package t\nvar T = []byte{" + "0x1f, " * 100_000 + "}",
+                    "t.swift": "let t = [" + "0x1f, " * 100_000 + "]"})
+        self.assertLess(time.perf_counter() - start, 5)
+
+    def test_script_without_extension_is_linked(self):
+        links, _ = self.links({"tool": "#!/usr/bin/env python3\nimport util\n", "util.py": ""})
+        self.assertEqual(links, [("tool", "util.py")])
 
     def test_files_named_in_a_program(self):
         links, _ = self.links({

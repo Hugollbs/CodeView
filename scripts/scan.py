@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 from links import clean_comment, find_links, header_comment
@@ -33,18 +34,23 @@ LANGUAGES = {
 }
 
 # Programme nommé sur la première ligne d'un script sans extension.
-INTERPRETERS = re.compile(rb"^#!.*?\b(?:(python)|(node)|((?:ba|z|da)?sh))")
+INTERPRETERS = re.compile(rb"^#!.*?\b(?:(python)[\d.]*|(node)|((?:ba|z|da)?sh))(?=\s|$)")
 
 # Dossiers où les outils écrivent leur code, et mentions qu'ils laissent dans un commentaire.
 GENERATED_FOLDERS = {"src-gen", "xtend-gen", "generated", "__generated__"}
-GENERATED_MARK = re.compile(
-    r"^[ \t]*(?:/?\*+|//+|#+|<!--|--)[ \t]*(?:@generated\b|.*\b(?:do not edit|auto-?generated|généré automatiquement)\b)",
+# "auto-generated" seul ne suffit pas : on le lit aussi dans du code écrit à la main.
+GENERATED_MARK = re.compile(r"^[ \t]*(?:/?\*+|//+|#+|<!--|--)[ \t]*@generated\b", re.M)
+GENERATED_HEADER = re.compile(
+    r"^[ \t]*(?:/?\*+|//+|#+|<!--|--)[ \t]*(?:.*\bgenerated\b.*\bdo not (?:edit|modify)\b"
+    r"|.*\bdo not (?:edit|modify)\b.*\bgenerated\b"
+    r"|(?:this |ce )?(?:file|code|fichier)\b.*\b(?:auto-?generated|automatically generated|généré automatiquement)\b)",
     re.I | re.M)
 GENERATED_HEAD = 6_000
+GENERATED_HEADER_LINES = 10
 
-# Leur contenu n'est jamais lu, même pour en tirer un commentaire.
-SENSITIVE = re.compile(r"secret|credential|keystore|token|password", re.I)
-DATA_LANGUAGES = {"JSON", "YAML", "TOML"}
+# Leur contenu n'est jamais relevé, même un commentaire. Vaut aussi pour un dossier "secrets".
+SENSITIVE = re.compile(
+    r"(?:^|[._-])(?:secrets?|credentials?|keystore|api[_-]?keys?|tokens?|passwords?|passwd)(?:[._-]|$)", re.I)
 
 MAX_COUNTED_BYTES = 1_000_000
 
@@ -103,27 +109,39 @@ def count_lines(path):
 
 def language_of(path):
     language = LANGUAGES.get(path.suffix.lower())
-    if language or path.suffix:
+    if path.suffix and language != "Acceleo":
         return language
     try:
         with open(path, "rb") as file:
-            found = INTERPRETERS.match(file.read(100))
+            head = file.read(4_000)
     except OSError:
         return None
+    if language == "Acceleo":
+        # ".mtl" désigne aussi les matériaux d'un objet 3D.
+        return language if b"[module" in head or b"[template" in head else None
+    found = INTERPRETERS.match(head)
     return ("Python", "JavaScript", "Shell")[found.lastindex - 1] if found else None
 
 
-def ignored_by_git(root, paths):
-    """Chemins que le .gitignore écarte ; aucun hors d'un dépôt ou sans git."""
+def ignored_by_git(repository, paths, warnings):
+    """Chemins, relatifs au dépôt, que son .gitignore écarte ; aucun hors d'un dépôt."""
+    # macOS décompose les accents des noms de fichiers, pas git.
+    names = {unicodedata.normalize("NFC", path) if sys.platform == "darwin" else path: path for path in paths}
     try:
         # Sans -v, un fichier suivi malgré le .gitignore n'est pas renvoyé.
-        result = subprocess.run(["git", "-C", str(root), "check-ignore", "-z", "--stdin"],
-                                input="\0".join(paths).encode(errors="surrogateescape"), capture_output=True)
+        result = subprocess.run(["git", "-C", str(repository), "check-ignore", "-z", "--stdin"],
+                                input="\0".join(names).encode(errors="surrogateescape"), capture_output=True,
+                                env={**os.environ, "LC_ALL": "C"})
+        failed = result.returncode not in (0, 1) and b"not a git repository" not in result.stderr
     except OSError:
+        failed, result = (repository / ".git").exists(), None
+    if failed:
+        warnings.append(f"Le .gitignore de {repository.name} n'a pas pu être appliqué : "
+                        "des fichiers ignorés par git peuvent apparaître.")
+    if failed or result is None or result.returncode != 0:
         return set()
-    if result.returncode != 0:
-        return set()
-    return set(result.stdout.decode(errors="surrogateescape").split("\0")) - {""}
+    found = result.stdout.decode(errors="surrogateescape").split("\0")
+    return {names[name] for name in found if name in names}
 
 
 def without(nodes, ignored):
@@ -140,21 +158,50 @@ def without(nodes, ignored):
     return kept
 
 
+def paths_by_repository(nodes, repository=""):
+    """Couples (dépôt, chemin). Un dépôt imbriqué est aussi donné à son parent, qui peut l'ignorer."""
+    for node in nodes:
+        if node["type"] == "file":
+            yield repository, node["path"]
+        elif node.get("repository"):
+            yield repository, node["path"]
+            yield from paths_by_repository(node["children"], node["path"])
+        else:
+            yield from paths_by_repository(node["children"], repository)
+
+
 def drop_ignored(root, tree, warnings):
-    files = [node["path"] for node in iter_files(tree)]
-    ignored = ignored_by_git(root, files)
-    # Tout est écarté : le projet est lui-même un dossier ignoré d'un dépôt plus grand.
-    if not ignored or len(ignored) == len(files):
-        return tree
-    warnings.append(f"Fichiers ignorés par git, non montrés : {len(ignored)}")
-    return without(tree, ignored)
+    groups = {}
+    for repository, path in paths_by_repository(tree):
+        groups.setdefault(repository, []).append(path)
+    ignored = set()
+    for repository, paths in groups.items():
+        start = len(repository) + 1 if repository else 0
+        found = ignored_by_git(root / repository, [path[start:] for path in paths], warnings)
+        # Tout est écarté : le projet est lui-même un dossier ignoré d'un dépôt plus grand.
+        if repository or len(found) < len(paths):
+            ignored.update(path for path in paths if path[start:] in found)
+    kept = without(tree, ignored)
+    dropped = len(list(iter_files(tree))) - len(list(iter_files(kept)))
+    if dropped:
+        warnings.append(f"Fichiers ignorés par git, non montrés : {dropped}")
+    return kept
 
 
-def is_generated(path, text):
+def is_sensitive(path):
+    return any(SENSITIVE.search(part) for part in path.split("/"))
+
+
+def is_generated(path, language, text):
     if GENERATED_FOLDERS.intersection(path.split("/")[:-1]):
         return True
+    if language == "Markdown":
+        return False
+    head = text[:GENERATED_HEAD]
+    if GENERATED_HEADER.search("\n".join(head.splitlines()[:GENERATED_HEADER_LINES])):
+        return True
     # "@generated NOT" : convention d'Eclipse pour un code généré puis repris à la main.
-    return bool(GENERATED_MARK.search(text[:GENERATED_HEAD])) and "@generated NOT" not in text
+    return bool(GENERATED_MARK.search(head)) and "@generated NOT" not in text
 
 
 def notebook_comment(text):
@@ -162,8 +209,10 @@ def notebook_comment(text):
     try:
         cells = json.loads(text)["cells"]
         texts = ["".join(cell["source"]) for cell in cells if cell["cell_type"] == "markdown"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         return None
+    # Une moitié d'emoji, permise en JSON, ne peut pas s'écrire dans un fichier.
+    texts = [text.encode("utf-8", "replace").decode() for text in texts]
     paragraphs = [part for text in texts for part in text.split("\n\n") if not part.lstrip().startswith("#")]
     return clean_comment(paragraphs[0]) if paragraphs else None
 
@@ -275,13 +324,14 @@ def resolve(candidates, relative, importer, modules, packages):
 def find_dependencies(root, files, warnings):
     """Liens {from, to} entre les fichiers Python du projet."""
     python_files = [f["path"] for f in files if f["path"].endswith(".py")]
+    scripts = [f["path"] for f in files if f["language"] == "Python" and not f["path"].endswith(".py")]
     modules = {module_names(path): path for path in python_files}
     packages = {module_names(p) for p in python_files if p.split("/")[-1] == "__init__.py"}
     by_name = {}
     for path in python_files:
         by_name.setdefault(module_names(path)[-1:], []).append(path)
     links = set()
-    for path in python_files:
+    for path in python_files + scripts:
         try:
             tree = ast.parse((root / path).read_bytes())
         except (OSError, SyntaxError, ValueError) as error:
@@ -304,7 +354,8 @@ def read_sources(root, files):
     """Texte des fichiers lisibles : ceux dont on a pu compter les lignes."""
     sources = {}
     for node in files:
-        if node["language"] in DATA_LANGUAGES and SENSITIVE.search(node["name"]):
+        if is_sensitive(node["path"]):
+            node["sensitive"] = True
             continue
         if node["lines"] is not None and (node["language"] or node["name"] == "go.mod"):
             try:
@@ -321,7 +372,9 @@ def scan(root):
         raise NotADirectoryError(f"Ce n'est pas un dossier : {root}")
     warnings = []
     tree = drop_ignored(root, scan_tree(root, root, warnings), warnings)
-    repositories = [node["path"] for node in iter_folders(tree) if node.get("repository")]
+    # Dans un dépôt, les dépôts imbriqués sont ses sous-modules : ils font partie du projet.
+    nested = [] if (root / ".git").exists() else iter_folders(tree)
+    repositories = [node["path"] for node in nested if node.get("repository")]
     if len(repositories) > 1:
         warnings.append(f"{len(repositories)} dépôts git indépendants : une page par dépôt serait plus claire "
                         f"({', '.join(repositories)})")
@@ -335,7 +388,7 @@ def scan(root):
         if node["path"] not in sources:
             continue
         text = sources[node["path"]][1]
-        if is_generated(node["path"], text):
+        if is_generated(node["path"], node["language"], text):
             node["generated"] = True
         elif node["language"] == "Notebook":
             node["doc"] = notebook_comment(text)
