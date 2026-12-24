@@ -10,3 +10,6 @@ __pycache__/
 
 # Page générée par le skill
 architecture.html
+
+# Rendus des projets privés : jamais publiés
+rendus/
