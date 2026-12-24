@@ -7,7 +7,7 @@ import sys
 from html import escape
 from pathlib import Path
 
-from model import build_model, explain, files_of
+from model import build_model, choose_blocks, explain, files_of
 from scan import GENERATOR, PAGE_HEADER, is_page, write_output
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
@@ -105,9 +105,10 @@ def render(data, notes=None):
 
 
 def undescribed(data, descriptions):
-    """Fichiers affichés sans aucune explication : ce qu'il reste à décrire."""
-    return [file["path"] for node in data["tree"] for file in files_of(node)
-            if not explain(file, descriptions)[0]]
+    """Fichiers et blocs-dossiers affichés sans aucune explication : ce qu'il reste à décrire."""
+    folders = [node for node in choose_blocks(data["tree"]) if node["type"] == "dir"]
+    files = [file for node in data["tree"] for file in files_of(node)]
+    return [node["path"] for node in folders + files if not explain(node, descriptions)[0]]
 
 
 def write_page(path, page):
@@ -133,7 +134,7 @@ def main(argv=None):
     print(args.output)
     missing = undescribed(data, (notes or {}).get("paths", {}))
     if missing:
-        print(f"{len(missing)} fichiers sans explication :", *missing, sep="\n  ")
+        print(f"{len(missing)} éléments sans explication :", *missing, sep="\n  ")
 
 
 if __name__ == "__main__":

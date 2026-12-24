@@ -40,6 +40,11 @@ class RenderTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             render.render(project(), {"paths": {"ghost.py": "?"}})
 
+    def test_folder_block_without_text_is_reported(self):
+        files = [{**file_node(f"f{i}.py"), "path": f"foo/f{i}.py", "language": "Python", "doc": "x"} for i in range(45)]
+        data = project([{"name": "foo", "path": "foo", "type": "dir", "children": files}])
+        self.assertEqual(render.undescribed(data, {}), ["foo"])
+
     def test_malformed_input_is_a_clear_error(self):
         bad = [[1], {"sumary": "x"}, {"summary": 3}, {"paths": None}, {"paths": ["a"]}]
         for notes in bad:

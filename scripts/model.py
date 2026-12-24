@@ -142,7 +142,8 @@ def assign_roles(blocks, links):
         elif path not in linked:
             roles[path] = "alone"
         elif path not in targets:
-            roles[path] = "entry"
+            # Appelé par les seuls tests et n'appelant rien : une brique de base, pas un départ.
+            roles[path] = "entry" if path in sources else "base"
         elif path not in sources:
             roles[path] = "base"
         else:

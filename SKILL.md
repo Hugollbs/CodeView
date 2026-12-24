@@ -43,14 +43,14 @@ Produit une page HTML qui explique l'utilité des fichiers d'un projet à un lec
    python3 <skill>/scripts/render.py <tmp>/scan.json -d <tmp>/descriptions.json -o <projet>/architecture.html
    ```
 
-   La commande liste les fichiers sans explication. Complète `descriptions.json` et relance-la, au moins jusqu'à ce que chaque dossier et chaque fichier important soit décrit.
+   La commande liste les fichiers et dossiers sans explication. Complète `descriptions.json` et relance-la, au moins jusqu'à ce que chaque dossier et chaque fichier important soit décrit.
 
 5. Donne à l'utilisateur le chemin de la page et signale les avertissements de `scan.json`.
 
 ## Limites à annoncer
 
-- Liens détectés : imports Python, JavaScript, TypeScript, Svelte, Go, C, Nix et HTML ; types utilisés en Swift, Kotlin et Java. Ces derniers sont une approximation : un nom déclaré dans plusieurs fichiers est ignoré.
+- Liens détectés : imports Python, JavaScript, TypeScript, Svelte, Go, C, Nix et HTML ; types utilisés en Swift, Kotlin et Java. Ces derniers sont une approximation : un nom déclaré dans plusieurs fichiers ou à l'intérieur d'un autre type est ignoré, et un type du projet peut être confondu avec un homonyme d'une bibliothèque.
 - Un import qui dépend d'une modification de `sys.path` à l'exécution n'est pas détecté.
-- Au-delà de 36 éléments, un bloc représente un dossier entier ; son volet liste ses fichiers.
+- Un dossier n'est pas ouvert s'il fait dépasser 36 blocs : il reste un seul bloc, dont le volet liste les fichiers. Un dossier racine très fourni peut donc donner plus de 36 blocs.
 - Les fichiers cachés, les liens symboliques et les dossiers de dépendances ou de build (`node_modules`, `venv`, `env`, `dist`, `build`, `out`, `target`…) sont ignorés ; les avertissements les nomment. Le `.gitignore` du projet n'est pas lu.
 - La page contient les noms des fichiers et leurs commentaires d'en-tête : à relire avant de la publier.

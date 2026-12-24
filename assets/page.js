@@ -95,6 +95,12 @@ function section(panel, title, rows) {
   if (rows.length) panel.append(el("h3", "", title), ...rows);
 }
 
+/* Après un changement d'onglet ou de filtre : un élément absent de l'écran éteindrait tout le reste. */
+function forgetIfAbsent() {
+  const present = [...$(tab).querySelectorAll("[data-id]")].some(node => node.dataset.id === active);
+  if (!pinned || !present) active = pinned = null;
+}
+
 function showPanel() {
   const panel = $("panel");
   panel.replaceChildren();
@@ -283,6 +289,7 @@ function show(name) {
   for (const button of document.querySelectorAll("[role=tab]")) button.setAttribute("aria-selected", button.dataset.tab === name);
   for (const id of ["overview", "links", "tree"]) $(id).hidden = id !== name;
   if (name === "links") drawLinks();
+  forgetIfAbsent();
   refresh();
 }
 
@@ -293,10 +300,11 @@ for (const button of document.querySelectorAll("[data-kind]")) button.addEventLi
   if (!hidden.delete(kind)) hidden.add(kind);
   button.setAttribute("aria-pressed", !hidden.has(kind));
   drawLinks();
+  forgetIfAbsent();
   refresh();
 });
 for (const id of ["overview", "links"]) $(id).addEventListener("click", reset);
 document.addEventListener("keydown", event => { if (event.key === "Escape") reset(); });
-window.addEventListener("resize", () => { if (tab === "links") { drawLinks(); refresh(); } });
+window.addEventListener("resize", () => { if (tab === "links") { drawLinks(); forgetIfAbsent(); refresh(); } });
 drawOverview();
 show("overview");

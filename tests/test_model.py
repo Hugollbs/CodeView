@@ -40,6 +40,10 @@ class ModelTest(unittest.TestCase):
                                  "Tests": ["test_a.py"], "À part": ["notes.py"]})
         self.assertEqual([link["kind"] for link in result["links"]], ["code", "code", "test"])
 
+    def test_file_used_only_by_tests_is_a_foundation(self):
+        result = build(["util.py", "test_util.py"], [("test_util.py", "util.py")])
+        self.assertEqual({b["id"]: b["role"] for b in result["blocks"]}, {"util.py": "base", "test_util.py": "test"})
+
     def test_large_folder_stays_one_block_that_lists_its_files(self):
         paths = [f"big/f{i}.py" for i in range(model.MAX_BLOCKS + 5)] + ["app/main.py"]
         result = build(paths, [("app/main.py", "big/f1.py"), ("app/main.py", "big/f2.py")])

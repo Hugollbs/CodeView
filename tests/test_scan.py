@@ -1,5 +1,6 @@
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -131,8 +132,37 @@ class DependenciesTest(unittest.TestCase):
         })
         self.assertEqual(links, [("Screen.kt", "Labels.kt")])
 
+    def test_nested_and_library_names_are_not_project_types(self):
+        links, _ = self.links({
+            "Net.swift": "final class Net {\n  enum State {}\n}\nstruct Binding {}",
+            "View.swift": "struct V { @State var a = 1; @Binding var b: Int; let n = Net() }",
+            "a/User.kt": "package a\ndata class User(val n: Int)",
+            "b/Other.kt": "package b\nimport com.lib.User\nval u = User()",
+            "b/Mine.kt": "package b\nimport a.User\nval u = User()",
+        })
+        self.assertEqual(links, [("View.swift", "Net.swift"), ("b/Mine.kt", "a/User.kt")])
+
+    def test_html_addresses(self):
+        links, _ = self.links({
+            "docs/index.html": '<link href="/style.css"><script src="app.js?v=2"></script>'
+                               '<!-- <script src="old.js"></script> --><a href="help/">',
+            "style.css": "", "docs/style.css": "", "docs/app.js": "", "docs/old.js": "",
+            "docs/help/index.html": "", "docs/help/index.js": "",
+        })
+        self.assertEqual([target for _, target in links], ["docs/app.js", "docs/help/index.html", "style.css"])
+
+    def test_header_search_stays_fast_on_a_huge_comment(self):
+        start = time.perf_counter()
+        scan.header_comment("let x = 1\n" + "/// a\n" * 50_000)
+        self.assertLess(time.perf_counter() - start, 2)
+
     def test_header_comment(self):
         cases = {
+            "//\n//  V.swift\n//  App\n//\n//  Created by A on 1/1/26.\n//\nimport UI\n/// L'écran.\nstruct V {}": "L'écran.",
+            '# -*- coding: utf-8 -*-\n"""Vrai texte."""': "Vrai texte.",
+            '# Copyright 2026\n\n"""Compte les pages."""': "Compte les pages.",
+            "//go:build linux\n\n// Package a counts.\npackage a": "Package a counts.",
+            "# import os\n# x = 1\n": None,
             '#!/usr/bin/env python3\n"""Lance le jeu.\n\nDétails."""\n': "Lance le jeu.",
             "// Dessine la carte\n// du monde.\nlet x = 1": "Dessine la carte du monde.",
             "/* Copyright 2026 */": None,
