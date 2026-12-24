@@ -248,6 +248,11 @@ function drawArrow(route) {
   return group;
 }
 
+/* Permet d'aller à la ligne entre les mots d'un nom : "CalculNote", "mon_fichier.py". */
+function breakable(name) {
+  return name.replace(/([a-zà-ÿ0-9])(?=[A-ZÀ-Þ])|([._/-])(?=.)/g, "$&\u200b");
+}
+
 function drawLinks() {
   const graph = $("graph"), links = project.links.filter(l => !hidden.has(l.kind));
   graph.replaceChildren();
@@ -278,6 +283,7 @@ function drawLinks() {
   });
   for (const id of columns.flat()) {
     const node = makeBlock(blocks.get(id)), box = plan.boxes.get(id);
+    node.querySelector("b").textContent = breakable(blocks.get(id).shortName);
     node.style.left = box.x + "px";
     node.style.top = box.y - BOX.height / 2 + "px";
     graph.append(node);

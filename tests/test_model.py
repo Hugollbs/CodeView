@@ -73,6 +73,13 @@ class ModelTest(unittest.TestCase):
         result = build(["login/page.js", "home/page.js", "app.js"])
         self.assertEqual(sorted(b["name"] for b in result["blocks"]), ["app.js", "home/page.js", "login/page.js"])
 
+    def test_shared_start_of_module_names_is_removed(self):
+        names = ["fr.n7.app.grid", "fr.n7.app.grid.ui", "fr.n7.app.view/src-gen", "docs"]
+        self.assertEqual(model.common_prefix(names), "fr.n7.app.")
+        self.assertEqual(model.common_prefix(["fr.n7.app", "fr.n7.app.ui", "fr.n7.app.db"]), "fr.n7.")
+        self.assertEqual(model.common_prefix(names + ["org.other.tool"]), "")
+        self.assertEqual(model.common_prefix(["a.b.c", "a.b.d"]), "")
+
     def test_import_cycle_does_not_block_the_layout(self):
         result = build(["a.py", "b.py"], [("a.py", "b.py"), ("b.py", "a.py")])
         self.assertEqual(len(result["blocks"]), 2)

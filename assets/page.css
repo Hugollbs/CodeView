@@ -60,6 +60,8 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4p
 .graph h3 { position: absolute; top: 0; margin: 0; width: 170px; text-align: center; font-size: 13px; color: var(--muted); }
 .graph .block { position: absolute; width: 170px; height: 36px; min-height: 0; }
 .graph .block small { display: none; }
+.graph .block b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal;
+  overflow-wrap: anywhere; font-size: 11px; line-height: 14px; }
 /* Fond opaque même atténué : les flèches passent derrière, pas à travers le texte. */
 .graph .block.dim { opacity: 1; background: var(--surface); }
 .graph .block.dim > * { opacity: .3; }

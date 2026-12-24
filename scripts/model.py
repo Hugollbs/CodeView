@@ -56,6 +56,8 @@ KNOWN_LANGUAGES = {
 }
 GENERATED_TEXT = "Écrit automatiquement par un outil : rien à y lire ni à y modifier à la main."
 SENSITIVE_TEXT = "Fichier au nom sensible : CodeView n'en a pas relevé le contenu."
+# Début commun retiré des noms de modules ("fr.n7.evaluation.") à partir de trois modules et deux mots.
+MIN_SAME_PREFIX, MIN_PREFIX_WORDS = 3, 2
 # À partir de ce nombre, les éléments générés d'un dossier tiennent en un seul bloc.
 MIN_GROUPED = 3
 
@@ -239,6 +241,21 @@ def describe_block(node, role, descriptions, same_name=False):
     return block
 
 
+def common_prefix(names):
+    """Début partagé par tous les noms de modules pointés, ou une chaîne vide."""
+    # Le dernier mot est écarté : il doit toujours rester un nom à afficher.
+    modules = [name.split("/")[0].split(".")[:-1] for name in names]
+    modules = [words for words in modules if len(words) >= MIN_PREFIX_WORDS]
+    if len(modules) < MIN_SAME_PREFIX:
+        return ""
+    shared = []
+    for words in zip(*modules):
+        if len(set(words)) > 1:
+            break
+        shared.append(words[0])
+    return ".".join(shared) + "." if len(shared) >= MIN_PREFIX_WORDS else ""
+
+
 def group_by_folder(blocks):
     """Dossier -> blocs. Un dossier presque vide rejoint son parent, pour garder peu de zones."""
     zones = {}
@@ -301,10 +318,14 @@ def build_model(data, descriptions):
         zones = role_zones(roles)
     zones = separate_generated(zones, {node["path"] for node in nodes if is_generated(node)})
     names = [node["name"] for node in nodes]
+    blocks = [describe_block(node, roles[node["path"]], descriptions, names.count(node["name"]) > 1)
+              for node in nodes]
+    prefix = common_prefix([block["name"] for block, node in zip(blocks, nodes) if node["type"] == "dir"])
+    for block in blocks:
+        block["shortName"] = block["name"].removeprefix(prefix)
     return {
         "zones": zones,
-        "blocks": [describe_block(node, roles[node["path"]], descriptions, names.count(node["name"]) > 1)
-                   for node in nodes],
+        "blocks": blocks,
         "links": [{"from": a, "to": b, "kind": "test" if roles[a] == "test" else "code"} for a, b in links],
         "roles": [{"id": role, "title": title} for role, (title, _) in ROLES.items() if role not in ("alone", "generated")],
     }
