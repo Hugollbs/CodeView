@@ -27,7 +27,7 @@ TYPE_COMMENT = re.compile(
     r"^((?:///.*\n)+|/\*\*(?:(?!\*/)[\s\S])*\*/)\s*(?:@\w+(?:\([^)\n]*\))?\s*)*"
     r"(?:\w+\s+)*?(?:class|struct|enum|protocol|interface|object|actor|record|fun|func)\s", re.M)
 NOT_A_DESCRIPTION = re.compile(
-    r"copyright|licen[sc]e|eslint|@ts-|@generated|<copyright>|created by|shellcheck", re.I)
+    r"copyright|licen[sc]e|eslint|@ts-|@generated|<copyright>|created by|shellcheck|begin-user-doc", re.I)
 
 GO_DECLARED = re.compile(r"^(?:func|type|var|const)\s+([A-Z]\w*)", re.M)
 GO_IMPORT = re.compile(r'^\s*(?:import\s+)?(?:(\w+)\s+)?"([^"\n]+)"', re.M)
@@ -38,6 +38,7 @@ STRINGS_AND_COMMENTS = re.compile(r'"(?:\\.|[^"\\\n])*"|//.*|/\*[\s\S]*?\*/')
 
 def clean_comment(raw):
     """Texte du premier paragraphe d'un commentaire, sans ses marques."""
+    raw = re.sub(r"</?\w[^>\n]*>|\{@\w+\s+([^}]*)\}", r"\1", raw)
     lines = [re.sub(r"^\s*(?:/{2,}!?|/?\*+|#+|--)?\s?", "", line).strip() for line in raw.splitlines()]
     # La suite du commentaire entre en général dans les détails.
     paragraph = " ".join("\n".join(lines).strip().split("\n\n")[0].split())
@@ -69,11 +70,11 @@ def path_links(path, language, text, known):
         return
     text = COMMENT_LINE.sub("", text) if language not in ("C", "C++", "HTML") else text
     folder = posixpath.dirname(path)
-    # "$lib" et "@" sont les alias habituels de src/ ; la racine web commence par "/".
+    # "$lib", "#lib" et "@" sont les alias habituels de src/ ; la racine web commence par "/".
     source_root = path.split("src/")[0] + "src/" if "src/" in path else ""
     for name in re.findall(pattern, text):
-        if name.startswith("$lib"):
-            base = source_root + "lib" + name[len("$lib"):]
+        if name.startswith(("$lib", "#lib")):
+            base = source_root + name[1:]
         elif name.startswith("@/"):
             base = source_root + name[2:]
         elif name.startswith(".") or language in ("C", "C++", "HTML"):
