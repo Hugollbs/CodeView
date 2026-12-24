@@ -1,0 +1,68 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+import model  # noqa: E402
+
+
+def make_tree(paths):
+    """Arborescence au format de scan.py, à partir d'une liste de chemins."""
+    root = []
+    for path in paths:
+        nodes, parts = root, path.split("/")
+        for depth, name in enumerate(parts):
+            here = "/".join(parts[: depth + 1])
+            node = next((n for n in nodes if n["path"] == here), None)
+            if node is None:
+                node = {"name": name, "path": here}
+                if depth == len(parts) - 1:
+                    node.update(type="file", language="Python", lines=1)
+                else:
+                    node.update(type="dir", children=[])
+                nodes.append(node)
+            nodes = node.get("children")
+    return root
+
+
+def build(paths, links=(), descriptions=None):
+    data = {"tree": make_tree(paths), "dependencies": [{"from": a, "to": b} for a, b in links]}
+    return model.build_model(data, descriptions or {})
+
+
+class ModelTest(unittest.TestCase):
+    def test_flat_project_is_sorted_by_role(self):
+        result = build(["main.py", "a.py", "b.py", "test_a.py", "notes.py"],
+                       [("main.py", "a.py"), ("a.py", "b.py"), ("test_a.py", "a.py")])
+        zones = {z["title"]: z["blocks"] for z in result["zones"]}
+        self.assertEqual(zones, {"Points d'entrée": ["main.py"], "Cœur": ["a.py"], "Socle": ["b.py"],
+                                 "Tests": ["test_a.py"], "À part": ["notes.py"]})
+        self.assertEqual([link["kind"] for link in result["links"]], ["code", "code", "test"])
+
+    def test_large_folder_stays_one_block_that_lists_its_files(self):
+        paths = [f"big/f{i}.py" for i in range(model.MAX_BLOCKS + 5)] + ["app/main.py"]
+        result = build(paths, [("app/main.py", "big/f1.py"), ("app/main.py", "big/f2.py")])
+        big = next(b for b in result["blocks"] if b["id"] == "big")
+        self.assertEqual(big["fileCount"], model.MAX_BLOCKS + 5)
+        self.assertEqual(len(result["links"]), 1)
+
+    def test_import_cycle_does_not_block_the_layout(self):
+        result = build(["a.py", "b.py"], [("a.py", "b.py"), ("b.py", "a.py")])
+        self.assertEqual(len(result["blocks"]), 2)
+        chain = [str(i) for i in range(1500)]
+        self.assertEqual(model.levels(chain, list(zip(chain, chain[1:])))["1499"], 1499)
+
+    def test_explanation_order(self):
+        node = {"name": "README.md", "path": "README.md", "type": "file", "doc": "En-tête"}
+        self.assertEqual(model.explain(node, {"README.md": "Claude"}), ("Claude", "claude"))
+        self.assertEqual(model.explain(node, {}), ("En-tête", "header"))
+        self.assertEqual(model.explain({**node, "doc": None}, {})[1], "known")
+        self.assertEqual(model.explain({**node, "doc": None, "name": "x.py"}, {}), ("", "none"))
+
+    def test_empty_project(self):
+        self.assertEqual(build([])["blocks"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
