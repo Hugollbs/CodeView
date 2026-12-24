@@ -123,6 +123,14 @@ class DependenciesTest(unittest.TestCase):
         links, _ = self.links({"A.swift": "struct T {}", "B.swift": "struct T {}", "C.swift": "T()"})
         self.assertEqual(links, [])
 
+    def test_kotlin_extension_does_not_declare_the_type(self):
+        links, _ = self.links({
+            "Rules.kt": "fun late(t: Instant) = true",
+            "Labels.kt": "fun Instant.label() = 1\nfun Badge() {}",
+            "Screen.kt": "fun show() { Badge() }",
+        })
+        self.assertEqual(links, [("Screen.kt", "Labels.kt")])
+
     def test_header_comment(self):
         cases = {
             '#!/usr/bin/env python3\n"""Lance le jeu.\n\nDétails."""\n': "Lance le jeu.",

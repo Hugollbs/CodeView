@@ -6,6 +6,7 @@ import re
 # Au-delà, un bloc représente un dossier entier plutôt qu'un fichier.
 MAX_BLOCKS = 36
 MAX_LISTED_FILES = 40
+MAX_ZONES = 8
 
 KNOWN_FILES = {
     "README.md": "Présentation du projet : à lire en premier.",
@@ -33,6 +34,9 @@ KNOWN_FOLDERS = {
 }
 # Écrits par des outils : ils n'apprennent rien à un lecteur extérieur.
 LOCK_FILES = {"package-lock.json", "go.sum", "flake.lock", "uv.lock", "yarn.lock"}
+
+# Noms de dossiers qui ne disent rien sans leur parent.
+VAGUE_FOLDERS = {"src", "src-gen", "xtend-gen", "main", "java", "app", "lib"}
 
 TEST_NAME = re.compile(r"^test_|_test\.\w+$|\.(?:test|spec)\.\w+$|Tests?\.\w+$|^tests\.\w+$")
 TEST_FOLDER = re.compile(r"^(?:tests?|__tests__|e2e|androidTest)$|Tests$|\.tests$", re.I)
@@ -70,6 +74,14 @@ def files_of(node):
     return [file for child in node["children"] for file in files_of(child)]
 
 
+def shown_children(folder):
+    """Contenu affichable d'un dossier, en sautant les dossiers qui n'en contiennent qu'un autre."""
+    children = [node for node in folder["children"] if files_of(node)]
+    if len(children) == 1 and children[0]["type"] == "dir":
+        return shown_children(children[0])
+    return children
+
+
 def choose_blocks(tree):
     """Ouvre les dossiers les plus fournis tant que le schéma reste lisible."""
     blocks = [node for node in tree if files_of(node)]
@@ -79,7 +91,7 @@ def choose_blocks(tree):
         if not folders:
             return blocks
         biggest = max(folders, key=lambda n: len(files_of(n)))
-        children = [node for node in biggest["children"] if files_of(node)]
+        children = shown_children(biggest)
         if len(blocks) - 1 + len(children) > MAX_BLOCKS:
             closed.add(biggest["path"])
             continue
@@ -155,7 +167,9 @@ def describe_block(node, role, descriptions):
     text, origin = explain(node, descriptions)
     files = files_of(node)
     lines = sum(file["lines"] or 0 for file in files)
-    block = {"id": node["path"], "name": node["name"], "role": role, "icon": icon_of(node, role),
+    vague = node["type"] == "dir" and node["name"] in VAGUE_FOLDERS
+    name = "/".join(node["path"].split("/")[-2:]) if vague else node["name"]
+    block = {"id": node["path"], "name": name, "role": role, "icon": icon_of(node, role),
              "text": text, "origin": origin, "lines": lines, "language": node.get("language")}
     if node["type"] == "dir":
         block["fileCount"] = len(files)
@@ -166,15 +180,26 @@ def describe_block(node, role, descriptions):
     return block
 
 
-def folder_zones(blocks, folders, descriptions):
+def group_by_folder(blocks):
+    """Dossier -> blocs. Un dossier presque vide rejoint son parent, pour garder peu de zones."""
     zones = {}
     for block in blocks:
-        parent = posixpath.dirname(block["path"])
-        zones.setdefault(parent, []).append(block["path"])
+        zones.setdefault(posixpath.dirname(block["path"]), []).append(block["path"])
+    while True:
+        smallest = min((z for z in zones if z), key=lambda z: (len(zones[z]), -z.count("/")), default=None)
+        if smallest is None or (len(zones[smallest]) > 1 and len(zones) <= MAX_ZONES):
+            return zones
+        zones.setdefault(posixpath.dirname(smallest), []).extend(zones.pop(smallest))
+
+
+def folder_zones(blocks, folders, descriptions):
+    zones = group_by_folder(blocks)
     result = []
     for parent, ids in zones.items():
-        text = explain(folders[parent], descriptions)[0] if parent else "Fichiers posés à la racine du projet."
+        text = explain(folders[parent], descriptions)[0] if parent else "Éléments placés à la racine du projet, ou seuls dans leur dossier."
         title = "/".join(parent.split("/")[-2:]) if parent else "Racine"
+        if all(is_test(path) for path in ids):
+            title, text = ROLES["test"][0], text or ROLES["test"][1]
         result.append({"id": "zone:" + parent, "title": title, "path": parent,
                        "text": text or f"Dossier {parent}.", "blocks": ids})
     return result

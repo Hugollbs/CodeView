@@ -20,7 +20,9 @@ SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".svelte", "/index.ts", "/index.js
 # Langages où un fichier utilise un type voisin sans nommer son fichier.
 TYPE_FAMILIES = {"Swift": "Swift", "Kotlin": "JVM", "Java": "JVM"}
 DECLARED_TYPE = re.compile(
-    r"\b(?:class|struct|enum|protocol|interface|object|actor|record|typealias|fun)\s+([A-Z]\w*)")
+    r"\b(?:(?:class|struct|enum|protocol|interface|object|actor|record|typealias)\s+([A-Z]\w*)"
+    # Écran Jetpack Compose. "fun Instant.x()" n'en est pas un : elle étend un type existant.
+    r"|fun\s+([A-Z]\w*)(?=\s*\())")
 
 # Commentaire de documentation suivi, après d'éventuelles annotations, d'une déclaration de type.
 TYPE_COMMENT = re.compile(
@@ -98,7 +100,8 @@ def type_links(sources):
         if not family:
             continue
         cleaned[path] = family, STRINGS_AND_COMMENTS.sub(" ", text)
-        for name in DECLARED_TYPE.findall(cleaned[path][1]):
+        for match in DECLARED_TYPE.finditer(cleaned[path][1]):
+            name = match.group(1) or match.group(2)
             owners.setdefault((family, name), set()).add(path)
     for path, (family, text) in cleaned.items():
         for word in set(re.findall(r"\b[A-Z]\w*", text)):

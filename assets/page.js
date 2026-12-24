@@ -36,6 +36,7 @@ function makeBlock(block) {
   const button = el("button", "block" + (block.role === "test" ? " test" : ""));
   button.type = "button";
   button.dataset.id = block.id;
+  button.title = block.id;
   button.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[block.icon]}"/></svg>`;
   const label = el("span", "label");
   const size = block.fileCount ? `${block.fileCount} fichiers` : [block.language, block.lines + " lignes"].filter(Boolean).join(" · ");
@@ -127,7 +128,7 @@ function showPanel() {
 
 function drawOverview() {
   for (const zone of project.zones) {
-    const card = el("div", "zone"), title = el("button", "", zone.title), grid = el("div", "grid");
+    const card = el("div", "zone"), title = el("button", "", zone.title.replaceAll("/", "/\u200b")), grid = el("div", "grid");
     title.type = "button";
     title.dataset.zone = zone.id;
     title.addEventListener("mouseenter", () => hover(zone.id));
@@ -273,7 +274,6 @@ function drawLinks() {
     const node = makeBlock(blocks.get(id)), box = plan.boxes.get(id);
     node.style.left = box.x + "px";
     node.style.top = box.y - BOX.height / 2 + "px";
-    node.title = id;
     graph.append(node);
   }
 }

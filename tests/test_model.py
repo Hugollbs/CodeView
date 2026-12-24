@@ -47,6 +47,14 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(big["fileCount"], model.MAX_BLOCKS + 5)
         self.assertEqual(len(result["links"]), 1)
 
+    def test_nested_folders_give_few_zones_and_clear_names(self):
+        paths = [f"mods/mod{i}/src/fr/n7/{name}.py" for i in range(12) for name in "abcd"]
+        result = build(paths)
+        self.assertEqual([b["name"] for b in result["blocks"]][-1], "mod11")
+        self.assertLessEqual(len(result["zones"]), model.MAX_ZONES)
+        placed = [path for zone in result["zones"] for path in zone["blocks"]]
+        self.assertEqual(sorted(placed), sorted(b["id"] for b in result["blocks"]))
+
     def test_import_cycle_does_not_block_the_layout(self):
         result = build(["a.py", "b.py"], [("a.py", "b.py"), ("b.py", "a.py")])
         self.assertEqual(len(result["blocks"]), 2)
