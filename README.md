@@ -40,3 +40,7 @@ python3 -m unittest discover -s tests
 
 - Liens détectés en Python, JavaScript, TypeScript, Svelte, Go, C, Nix, HTML, Swift, Kotlin et Java ; pour les trois derniers, d'après les noms de types, donc approximatifs.
 - Le `.gitignore` du projet analysé n'est pas lu.
+
+## Licence
+
+[MIT](LICENSE)
