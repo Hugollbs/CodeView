@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from links import find_links, header_comment
+
 IGNORED_DIRS = {
     "__pycache__", "node_modules", "vendor", "venv", "env",
     "dist", "build", "target", "out", "_build",
@@ -20,7 +22,7 @@ LANGUAGES = {
     ".c": "C", ".h": "C", ".cpp": "C++", ".hpp": "C++", ".rs": "Rust",
     ".go": "Go", ".swift": "Swift", ".kt": "Kotlin", ".ml": "OCaml",
     ".rb": "Ruby", ".php": "PHP", ".sh": "Shell", ".html": "HTML",
-    ".css": "CSS", ".sql": "SQL", ".nix": "Nix", ".md": "Markdown",
+    ".svelte": "Svelte", ".css": "CSS", ".sql": "SQL", ".nix": "Nix", ".md": "Markdown",
     ".json": "JSON", ".yml": "YAML", ".yaml": "YAML", ".toml": "TOML",
 }
 
@@ -187,6 +189,19 @@ def find_dependencies(root, files, warnings):
     return [{"from": a, "to": b} for a, b in sorted(links)]
 
 
+def read_sources(root, files):
+    """Texte des fichiers lisibles : ceux dont on a pu compter les lignes."""
+    sources = {}
+    for node in files:
+        if node["lines"] is not None and (node["language"] or node["name"] == "go.mod"):
+            try:
+                text = (root / node["path"]).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            sources[node["path"]] = node["language"], text
+    return sources
+
+
 def scan(root):
     root = Path(root).resolve()
     if not root.is_dir():
@@ -198,13 +213,20 @@ def scan(root):
     for node in files:
         if node["language"]:
             languages[node["language"]] = languages.get(node["language"], 0) + 1
+    sources = read_sources(root, files)
+    for node in files:
+        # Un Markdown commence par un titre et un JSON n'a pas de commentaire.
+        if node["path"] in sources and node["language"] not in ("Markdown", "JSON"):
+            node["doc"] = header_comment(sources[node["path"]][1])
+    dependencies = find_dependencies(root, files, warnings)
+    dependencies += [{"from": a, "to": b} for a, b in find_links(sources)]
     return {
         "generator": GENERATOR,
         "name": root.name,
         "tree": tree,
         "file_count": len(files),
         "languages": languages,
-        "dependencies": find_dependencies(root, files, warnings),
+        "dependencies": dependencies,
         "warnings": warnings,
     }
 

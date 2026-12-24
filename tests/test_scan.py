@@ -99,6 +99,43 @@ class DependenciesTest(unittest.TestCase):
         self.assertEqual(result["file_count"], 0)
         self.assertEqual(result["warnings"], ["Dossier ignoré : out"])
 
+    def test_links_in_other_languages(self):
+        links, _ = self.links({
+            "web/index.html": '<script src="app.js"></script>',
+            "web/app.js": "import { x } from './lib/x.js'\n// import './old.js'\n",
+            "web/lib/x.ts": "", "web/old.js": "",
+            "mac/View.swift": 'let m = Model() // Other\n',
+            "mac/Model.swift": "struct Model {}\n", "mac/Other.swift": "struct Other {}\n",
+            "go.mod": "module ex.com/app\n",
+            "cmd/main.go": 'import "ex.com/app/db"\nvar x = db.Open()\n',
+            "db/open.go": "func Open() {}\n", "db/close.go": "func Close() {}\n",
+            "sys/main.nix": "imports = [ ./disk.nix ];\n", "sys/disk.nix": "",
+        })
+        self.assertEqual(links, [
+            ("cmd/main.go", "db/open.go"),
+            ("mac/View.swift", "mac/Model.swift"),
+            ("sys/main.nix", "sys/disk.nix"),
+            ("web/app.js", "web/lib/x.ts"),
+            ("web/index.html", "web/app.js"),
+        ])
+
+    def test_type_declared_twice_gives_no_link(self):
+        links, _ = self.links({"A.swift": "struct T {}", "B.swift": "struct T {}", "C.swift": "T()"})
+        self.assertEqual(links, [])
+
+    def test_header_comment(self):
+        cases = {
+            '#!/usr/bin/env python3\n"""Lance le jeu.\n\nDétails."""\n': "Lance le jeu.",
+            "// Dessine la carte\n// du monde.\nlet x = 1": "Dessine la carte du monde.",
+            "/* Copyright 2026 */": None,
+            "import UI\n\n/// Le panneau.\n@MainActor\nstruct P {}": "Le panneau.",
+            "package a\n/**\n * Un agent.\n */\ndata class Agent(val n: Int)": "Un agent.",
+            "let x = 1 // non": None,
+            "": None,
+        }
+        for text, expected in cases.items():
+            self.assertEqual(scan.header_comment(text), expected, text)
+
     def test_syntax_error_is_reported_not_fatal(self):
         links, warnings = self.links({"bad.py": "def (:\n"})
         self.assertEqual(links, [])
