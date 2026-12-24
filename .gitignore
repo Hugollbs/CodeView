@@ -7,3 +7,6 @@ JOURNAL.md
 .DS_Store
 __pycache__/
 *.pyc
+
+# Page générée par le skill
+architecture.html
