@@ -96,6 +96,10 @@ def scan_tree(directory, root, warnings):
     children = []
     for entry in entries:
         if is_ignored(entry):
+            if entry.name in IGNORED_DIRS - {"__pycache__"} and entry.is_dir():
+                warnings.append(f"Dossier ignoré : {entry.relative_to(root).as_posix()}")
+            continue
+        if entry.is_file() and entry.suffix.lower() == ".html" and is_page(entry):
             continue
         node = {"name": entry.name, "path": entry.relative_to(root).as_posix()}
         if entry.is_dir():
@@ -106,6 +110,7 @@ def scan_tree(directory, root, warnings):
             node["language"] = LANGUAGES.get(entry.suffix.lower())
             node["lines"] = count_lines(entry)
         else:
+            warnings.append(f"Entrée illisible : {node['path']}")
             continue
         children.append(node)
     return children
@@ -146,12 +151,17 @@ def imported_names(tree, importer):
                 yield [base + (alias.name,), base], relative
 
 
-def resolve(candidates, relative, importer, modules):
+def resolve(candidates, relative, importer, modules, packages):
     folder = tuple(importer.split("/")[:-1])
-    # Un import absolu peut partir du dossier du script, de la racine ou de src/.
-    prefixes = [()] if relative else [folder, (), ("src",)]
+    # Un import absolu peut partir du dossier du fichier, d'un dossier parent ou de src/.
+    parents = [folder[:length] for length in range(len(folder), -1, -1)]
+    prefixes = [()] if relative else parents + [("src",)]
+    standard = getattr(sys, "stdlib_module_names", ())
     for name in candidates:
         for prefix in prefixes:
+            # Dans un paquet, "import logging" vise la bibliothèque standard, pas le voisin.
+            if not relative and name[0] in standard and prefix in packages:
+                continue
             target = modules.get(prefix + name)
             if target:
                 return target
@@ -162,6 +172,7 @@ def find_dependencies(root, files, warnings):
     """Liens {from, to} entre les fichiers Python du projet."""
     python_files = [f["path"] for f in files if f["path"].endswith(".py")]
     modules = {module_names(path): path for path in python_files}
+    packages = {module_names(p) for p in python_files if p.split("/")[-1] == "__init__.py"}
     links = set()
     for path in python_files:
         try:
@@ -170,7 +181,7 @@ def find_dependencies(root, files, warnings):
             warnings.append(f"Imports non analysés : {path} ({type(error).__name__})")
             continue
         for candidates, relative in imported_names(tree, path):
-            target = resolve(candidates, relative, path, modules)
+            target = resolve(candidates, relative, path, modules, packages)
             if target and target != path:
                 links.add((path, target))
     return [{"from": a, "to": b} for a, b in sorted(links)]

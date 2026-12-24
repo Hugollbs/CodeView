@@ -32,5 +32,5 @@ python3 -m unittest discover -s tests
 
 ## Limites
 
-- Seuls les imports Python sont analysés.
+- Seuls les imports Python sont analysés, et pas ceux qui dépendent d'une modification de `sys.path`.
 - Le `.gitignore` du projet analysé n'est pas lu.

@@ -81,6 +81,24 @@ class DependenciesTest(unittest.TestCase):
         ])
         self.assertEqual(warnings, [])
 
+    def test_subproject_root_and_standard_library(self):
+        links, _ = self.links({
+            "backend/app/__init__.py": "",
+            "backend/app/db.py": "",
+            "backend/tests/t.py": "from app import db\n",
+            "pkg/__init__.py": "",
+            "pkg/a.py": "import logging\n",
+            "pkg/logging.py": "",
+        })
+        self.assertEqual(links, [("backend/tests/t.py", "backend/app/db.py")])
+
+    def test_ignored_folders_and_generated_pages_are_not_silent(self):
+        with tempfile.TemporaryDirectory() as root:
+            make_project(root, {"out/a.py": "", "architecture.html": scan.PAGE_HEADER})
+            result = scan.scan(root)
+        self.assertEqual(result["file_count"], 0)
+        self.assertEqual(result["warnings"], ["Dossier ignoré : out"])
+
     def test_syntax_error_is_reported_not_fatal(self):
         links, warnings = self.links({"bad.py": "def (:\n"})
         self.assertEqual(links, [])

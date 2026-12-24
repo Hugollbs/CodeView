@@ -44,5 +44,6 @@ Produit une page HTML qui montre l'architecture d'un projet. Les scripts relève
 ## Limites à annoncer
 
 - Seuls les imports Python sont analysés. Pour un autre langage, la page montre l'arborescence sans schéma.
-- Les fichiers cachés, les liens symboliques et les dossiers de dépendances ou de build (`node_modules`, `venv`, `dist`…) sont ignorés. Le `.gitignore` du projet n'est pas lu.
+- Un import rendu possible par une modification de `sys.path` à l'exécution n'est pas détecté.
+- Les fichiers cachés, les liens symboliques et les dossiers de dépendances ou de build (`node_modules`, `venv`, `env`, `dist`, `build`, `out`, `target`…) sont ignorés ; les avertissements les nomment. Le `.gitignore` du projet n'est pas lu.
 - La page contient les noms des fichiers : à relire avant de la publier.
