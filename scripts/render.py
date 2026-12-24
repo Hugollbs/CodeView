@@ -7,8 +7,8 @@ import sys
 from html import escape
 from pathlib import Path
 
-# Marque les pages produites par cet outil : ce sont les seules qu'il accepte d'écraser.
-MARKER = '<meta name="generator" content="CodeView">'
+from scan import PAGE_HEADER, is_page, write_output
+
 MAX_FILE_NODES = 30
 BOX_WIDTH, BOX_HEIGHT = 200, 48
 COLUMN_GAP, ROW_GAP, MARGIN = 90, 18, 10
@@ -177,12 +177,7 @@ def render(data, notes=None):
     warnings = "".join(f"<li>{escape(w)}</li>" for w in data["warnings"])
     warnings = f"<h2>Avertissements</h2><div class='card'><ul>{warnings}</ul></div>" if warnings else ""
     tree = render_tree(data["tree"], descriptions) if data["tree"] else "<p class='note'>Projet vide.</p>"
-    return f"""<!DOCTYPE html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
-{MARKER}
-<meta name="viewport" content="width=device-width, initial-scale=1">
+    return PAGE_HEADER + f"""<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{name} : architecture</title>
 <style>{CSS}</style>
 </head>
@@ -202,10 +197,7 @@ def render(data, notes=None):
 
 
 def write_page(path, page):
-    path = Path(path)
-    if path.exists() and MARKER not in path.read_text(encoding="utf-8", errors="replace"):
-        raise FileExistsError(f"{path} existe et n'a pas été créé par CodeView : non écrasé.")
-    path.write_text(page, encoding="utf-8")
+    write_output(path, page, is_page)
 
 
 def main(argv=None):

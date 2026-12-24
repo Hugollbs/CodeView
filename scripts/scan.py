@@ -4,7 +4,9 @@
 import argparse
 import ast
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 IGNORED_DIRS = {
@@ -23,6 +25,45 @@ LANGUAGES = {
 }
 
 MAX_COUNTED_BYTES = 1_000_000
+
+GENERATOR = "CodeView"
+# Début exact des pages produites : sert à les reconnaître sans se fier à une citation.
+PAGE_HEADER = ('<!DOCTYPE html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n'
+               f'<meta name="generator" content="{GENERATOR}">\n')
+
+
+def is_page(path):
+    try:
+        with open(path, "rb") as file:
+            return file.read(len(PAGE_HEADER)) == PAGE_HEADER.encode()
+    except OSError:
+        return False
+
+
+def is_scan(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("generator") == GENERATOR
+
+
+def write_output(path, text, is_ours):
+    """Écrit le fichier d'un bloc, sans jamais remplacer un fichier d'une autre origine."""
+    path = Path(path)
+    if path.is_symlink() or (path.exists() and not is_ours(path)):
+        raise FileExistsError(f"{path} existe et n'a pas été créé par CodeView : non écrasé.")
+    # Encoder avant d'ouvrir : un texte invalide ne doit pas vider un fichier existant.
+    data = text.encode("utf-8")
+    handle, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
 
 
 def count_lines(path):
@@ -147,6 +188,7 @@ def scan(root):
         if node["language"]:
             languages[node["language"]] = languages.get(node["language"], 0) + 1
     return {
+        "generator": GENERATOR,
         "name": root.name,
         "tree": tree,
         "file_count": len(files),
@@ -165,10 +207,10 @@ def main(argv=None):
         result = scan(args.project)
         text = json.dumps(result, ensure_ascii=False, indent=2)
         if args.output:
-            Path(args.output).write_text(text, encoding="utf-8")
+            write_output(args.output, text, is_scan)
         else:
             print(text)
-    except OSError as error:
+    except (OSError, ValueError) as error:
         sys.exit(str(error))
 
 

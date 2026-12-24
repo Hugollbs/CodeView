@@ -64,6 +64,22 @@ class RenderTest(unittest.TestCase):
             render.write_page(page, render.render(project()))
             render.write_page(page, render.render(project()))
 
+    def test_quoted_marker_symlink_and_bad_text_are_safe(self):
+        with tempfile.TemporaryDirectory() as root:
+            quoting = Path(root) / "notes.html"
+            quoting.write_text('<meta name="generator" content="CodeView">', encoding="utf-8")
+            link = Path(root) / "link.html"
+            link.symlink_to(Path(root) / "elsewhere.html")
+            for path in (quoting, link):
+                with self.assertRaises(FileExistsError):
+                    render.write_page(path, render.render(project()))
+            page = Path(root) / "architecture.html"
+            render.write_page(page, render.render(project()))
+            before = page.read_bytes()
+            with self.assertRaises(UnicodeEncodeError):
+                render.write_page(page, render.render(project(), {"summary": "\ud800"}))
+            self.assertEqual(page.read_bytes(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

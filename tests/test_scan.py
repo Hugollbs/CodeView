@@ -46,6 +46,17 @@ class ScanTreeTest(unittest.TestCase):
             result = scan.scan(root)
         self.assertIsNone(result["tree"][0]["lines"])
 
+    def test_output_does_not_overwrite_a_foreign_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            notes = Path(root) / "notes.txt"
+            notes.write_text("precious", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                scan.main([root, "-o", str(notes)])
+            self.assertEqual(notes.read_text(encoding="utf-8"), "precious")
+            output = str(Path(root) / "scan.json")
+            scan.main([root, "-o", output])
+            scan.main([root, "-o", output])
+
 
 class DependenciesTest(unittest.TestCase):
     def links(self, files):
