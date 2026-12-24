@@ -40,8 +40,9 @@ python3 -m unittest discover -s tests
 
 ## Limites
 
-- Liens détectés en Python, JavaScript, TypeScript, Svelte, Go, C, Nix, HTML, Swift, Kotlin et Java ; pour les trois derniers, d'après les noms de types, donc approximatifs.
-- Le `.gitignore` du projet analysé n'est pas lu.
+- Liens détectés en Python, JavaScript, TypeScript, Svelte, Go, C, Nix, HTML, Shell, Swift, Kotlin et Java. Pour Swift, Kotlin et Java, ils sont déduits des noms, donc approximatifs.
+- Le code généré est reconnu à la mention laissée par l'outil ou au nom de son dossier (`src-gen`, `generated`…).
+- Les fichiers écartés par le `.gitignore` ne sont pas montrés.
 
 ## Licence
 
