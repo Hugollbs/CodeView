@@ -219,12 +219,12 @@ def icon_of(node, role):
     return "doc" if language in (None, "Markdown") else "code"
 
 
-def describe_block(node, role, descriptions):
+def describe_block(node, role, descriptions, same_name=False):
     text, origin = explain(node, descriptions)
     files = files_of(node)
     lines = sum(file["lines"] or 0 for file in files)
     vague = node["type"] == "dir" and node["name"] in VAGUE_FOLDERS
-    name = "/".join(node["path"].split("/")[-2:]) if vague else node["name"]
+    name = "/".join(node["path"].split("/")[-2:]) if vague or same_name else node["name"]
     block = {"id": node["path"], "name": name, "role": role, "icon": icon_of(node, role),
              "text": text, "origin": origin, "lines": lines, "language": node.get("language")}
     if node["type"] == "dir":
@@ -297,9 +297,11 @@ def build_model(data, descriptions):
     if links and max(len(zone["blocks"]) for zone in zones) > len(nodes) / 2:
         zones = role_zones(roles)
     zones = separate_generated(zones, {node["path"] for node in nodes if is_generated(node)})
+    names = [node["name"] for node in nodes]
     return {
         "zones": zones,
-        "blocks": [describe_block(node, roles[node["path"]], descriptions) for node in nodes],
+        "blocks": [describe_block(node, roles[node["path"]], descriptions, names.count(node["name"]) > 1)
+                   for node in nodes],
         "links": [{"from": a, "to": b, "kind": "test" if roles[a] == "test" else "code"} for a, b in links],
         "roles": [{"id": role, "title": title} for role, (title, _) in ROLES.items() if role not in ("alone", "generated")],
     }

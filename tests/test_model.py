@@ -69,6 +69,10 @@ class ModelTest(unittest.TestCase):
         self.assertEqual([f["name"] for f in group["files"]], ["g1/x.java", "g2/y.java", "g3/z.java"])
         self.assertEqual((result["zones"][-1]["title"], result["zones"][-1]["blocks"]), ("Généré", ["m/(générés)"]))
 
+    def test_blocks_with_the_same_name_show_their_folder(self):
+        result = build(["login/page.js", "home/page.js", "app.js"])
+        self.assertEqual(sorted(b["name"] for b in result["blocks"]), ["app.js", "home/page.js", "login/page.js"])
+
     def test_import_cycle_does_not_block_the_layout(self):
         result = build(["a.py", "b.py"], [("a.py", "b.py"), ("b.py", "a.py")])
         self.assertEqual(len(result["blocks"]), 2)
