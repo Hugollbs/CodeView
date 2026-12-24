@@ -1,0 +1,9 @@
+# Fichiers de travail avec Claude : jamais commités
+CLAUDE.md
+JOURNAL.md
+.claude/
+
+# Système et Python
+.DS_Store
+__pycache__/
+*.pyc
