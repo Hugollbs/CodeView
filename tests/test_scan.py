@@ -47,5 +47,34 @@ class ScanTreeTest(unittest.TestCase):
         self.assertIsNone(result["tree"][0]["lines"])
 
 
+class DependenciesTest(unittest.TestCase):
+    def links(self, files):
+        with tempfile.TemporaryDirectory() as root:
+            make_project(root, files)
+            result = scan.scan(root)
+        return [(d["from"], d["to"]) for d in result["dependencies"]], result["warnings"]
+
+    def test_absolute_relative_and_sibling_imports(self):
+        links, warnings = self.links({
+            "main.py": "import os\nfrom pkg import core\n",
+            "pkg/__init__.py": "",
+            "pkg/core.py": "from .util import f\n",
+            "pkg/util.py": "def f(): pass\n",
+            "scripts/run.py": "import helper\n",
+            "scripts/helper.py": "",
+        })
+        self.assertEqual(links, [
+            ("main.py", "pkg/core.py"),
+            ("pkg/core.py", "pkg/util.py"),
+            ("scripts/run.py", "scripts/helper.py"),
+        ])
+        self.assertEqual(warnings, [])
+
+    def test_syntax_error_is_reported_not_fatal(self):
+        links, warnings = self.links({"bad.py": "def (:\n"})
+        self.assertEqual(links, [])
+        self.assertEqual(len(warnings), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

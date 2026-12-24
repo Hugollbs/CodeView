@@ -2,6 +2,7 @@
 """Relève la structure d'un projet et l'écrit en JSON."""
 
 import argparse
+import ast
 import json
 import sys
 from pathlib import Path
@@ -77,21 +78,80 @@ def iter_files(nodes):
             yield node
 
 
+def module_names(path):
+    """Découpe 'pkg/mod.py' en ('pkg', 'mod') ; un __init__.py désigne son dossier."""
+    parts = path[: -len(".py")].split("/")
+    if parts[-1] == "__init__":
+        parts.pop()
+    return tuple(parts)
+
+
+def imported_names(tree, importer):
+    """Noms de modules importés, chacun avec ses variantes de la plus précise à la moins précise."""
+    package = tuple(importer.split("/")[:-1])
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield [tuple(alias.name.split("."))], False
+        elif isinstance(node, ast.ImportFrom):
+            base = tuple(node.module.split(".")) if node.module else ()
+            relative = node.level > 0
+            if relative:
+                if node.level - 1 > len(package):
+                    continue
+                base = package[: len(package) - node.level + 1] + base
+            # "from pkg import x" : x est soit un sous-module, soit un nom défini dans pkg.
+            for alias in node.names:
+                yield [base + (alias.name,), base], relative
+
+
+def resolve(candidates, relative, importer, modules):
+    folder = tuple(importer.split("/")[:-1])
+    # Un import absolu peut partir du dossier du script, de la racine ou de src/.
+    prefixes = [()] if relative else [folder, (), ("src",)]
+    for name in candidates:
+        for prefix in prefixes:
+            target = modules.get(prefix + name)
+            if target:
+                return target
+    return None
+
+
+def find_dependencies(root, files, warnings):
+    """Liens {from, to} entre les fichiers Python du projet."""
+    python_files = [f["path"] for f in files if f["path"].endswith(".py")]
+    modules = {module_names(path): path for path in python_files}
+    links = set()
+    for path in python_files:
+        try:
+            tree = ast.parse((root / path).read_bytes())
+        except (OSError, SyntaxError, ValueError) as error:
+            warnings.append(f"Imports non analysés : {path} ({type(error).__name__})")
+            continue
+        for candidates, relative in imported_names(tree, path):
+            target = resolve(candidates, relative, path, modules)
+            if target and target != path:
+                links.add((path, target))
+    return [{"from": a, "to": b} for a, b in sorted(links)]
+
+
 def scan(root):
     root = Path(root).resolve()
     if not root.is_dir():
         raise NotADirectoryError(f"Ce n'est pas un dossier : {root}")
     warnings = []
     tree = scan_tree(root, root, warnings)
+    files = list(iter_files(tree))
     languages = {}
-    for node in iter_files(tree):
+    for node in files:
         if node["language"]:
             languages[node["language"]] = languages.get(node["language"], 0) + 1
     return {
         "name": root.name,
         "tree": tree,
-        "file_count": sum(1 for _ in iter_files(tree)),
+        "file_count": len(files),
         "languages": languages,
+        "dependencies": find_dependencies(root, files, warnings),
         "warnings": warnings,
     }
 
