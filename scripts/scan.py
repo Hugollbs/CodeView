@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Relève la structure d'un projet et l'écrit en JSON."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+IGNORED_DIRS = {
+    "__pycache__", "node_modules", "vendor", "venv", "env",
+    "dist", "build", "target", "out", "_build",
+}
+
+LANGUAGES = {
+    ".py": "Python", ".js": "JavaScript", ".jsx": "JavaScript",
+    ".ts": "TypeScript", ".tsx": "TypeScript", ".java": "Java",
+    ".c": "C", ".h": "C", ".cpp": "C++", ".hpp": "C++", ".rs": "Rust",
+    ".go": "Go", ".swift": "Swift", ".kt": "Kotlin", ".ml": "OCaml",
+    ".rb": "Ruby", ".php": "PHP", ".sh": "Shell", ".html": "HTML",
+    ".css": "CSS", ".sql": "SQL", ".nix": "Nix", ".md": "Markdown",
+    ".json": "JSON", ".yml": "YAML", ".yaml": "YAML", ".toml": "TOML",
+}
+
+MAX_COUNTED_BYTES = 1_000_000
+
+
+def count_lines(path):
+    """Nombre de lignes, ou None si le fichier est binaire, trop gros ou illisible."""
+    try:
+        if path.stat().st_size > MAX_COUNTED_BYTES:
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data:
+        return None
+    return len(data.splitlines())
+
+
+def is_ignored(path):
+    # Les liens symboliques sont écartés pour ne pas boucler ni sortir du projet.
+    if path.name.startswith(".") or path.is_symlink():
+        return True
+    return path.is_dir() and path.name in IGNORED_DIRS
+
+
+def scan_tree(directory, root, warnings):
+    """Parcours récursif : un dossier contient des dossiers et des fichiers."""
+    try:
+        entries = sorted(directory.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
+    except OSError as error:
+        warnings.append(f"Dossier illisible : {directory} ({error.strerror})")
+        return []
+    children = []
+    for entry in entries:
+        if is_ignored(entry):
+            continue
+        node = {"name": entry.name, "path": entry.relative_to(root).as_posix()}
+        if entry.is_dir():
+            node["type"] = "dir"
+            node["children"] = scan_tree(entry, root, warnings)
+        elif entry.is_file():
+            node["type"] = "file"
+            node["language"] = LANGUAGES.get(entry.suffix.lower())
+            node["lines"] = count_lines(entry)
+        else:
+            continue
+        children.append(node)
+    return children
+
+
+def iter_files(nodes):
+    for node in nodes:
+        if node["type"] == "dir":
+            yield from iter_files(node["children"])
+        else:
+            yield node
+
+
+def scan(root):
+    root = Path(root).resolve()
+    if not root.is_dir():
+        raise NotADirectoryError(f"Ce n'est pas un dossier : {root}")
+    warnings = []
+    tree = scan_tree(root, root, warnings)
+    languages = {}
+    for node in iter_files(tree):
+        if node["language"]:
+            languages[node["language"]] = languages.get(node["language"], 0) + 1
+    return {
+        "name": root.name,
+        "tree": tree,
+        "file_count": sum(1 for _ in iter_files(tree)),
+        "languages": languages,
+        "warnings": warnings,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", help="dossier du projet à analyser")
+    parser.add_argument("-o", "--output", help="fichier JSON (sinon sortie standard)")
+    args = parser.parse_args(argv)
+    try:
+        result = scan(args.project)
+        text = json.dumps(result, ensure_ascii=False, indent=2)
+        if args.output:
+            Path(args.output).write_text(text, encoding="utf-8")
+        else:
+            print(text)
+    except OSError as error:
+        sys.exit(str(error))
+
+
+if __name__ == "__main__":
+    main()
