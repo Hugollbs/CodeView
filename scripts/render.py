@@ -114,10 +114,7 @@ def render(data, notes=None):
 <main>
 <section id="overview"></section>
 <section id="links" hidden>
-<div class="filters">
-<button type="button" data-kind="code" class="code" aria-pressed="true"><i></i>Programme</button>
-<button type="button" data-kind="test" class="test" aria-pressed="false"><i></i>Tests</button>
-</div>
+<div class="filters" id="filters"></div>
 <div id="graph" class="graph"></div>
 </section>
 <section id="tree" hidden>{tree}{warnings}</section>

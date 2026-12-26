@@ -50,12 +50,16 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4p
 .block.dim { opacity: .3; }
 
 #links { display: flex; flex-direction: column; }
-.filters { display: flex; gap: 8px; margin-bottom: 12px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .filters button { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; font-size: 11.5px;
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .filters [aria-pressed=false] { opacity: .4; }
-.filters i { width: 18px; border-top: 2px solid var(--accent); }
-.filters .test i { border-top: 2px dashed var(--test); }
+.filters i { width: 18px; border-top: 2px solid var(--c); }
+.filters .t-teste i, .filters .t-cite i { border-top-style: dashed; }
+.filters .t-genere i { border-top-style: dotted; }
+/* Une couleur par type de lien, partagée entre les flèches et les boutons. */
+.t-import { --c: var(--accent); } .t-herite { --c: #bf5af2; } .t-utilise { --c: #64d2ff; } .t-charge { --c: #ff9f0a; }
+.t-lance { --c: #ff453a; } .t-cite { --c: #98989d; } .t-genere { --c: #ffd60a; } .t-teste { --c: var(--test); }
 .graph { position: relative; flex: none; }
 .graph svg.arrows { position: absolute; inset: 0; }
 .graph h3 { position: absolute; top: 0; margin: 0; width: 170px; text-align: center; font-size: 13px; color: var(--muted); }
@@ -67,10 +71,10 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4p
 .graph .block.dim { opacity: 1; background: var(--surface); }
 .graph .block.dim > * { opacity: .3; }
 .arrow { transition: opacity .12s ease-out; }
-.arrow path { fill: none; stroke: var(--accent); stroke-width: 1.6; }
-.arrow polygon { fill: var(--accent); }
-.arrow.test path { stroke: var(--test); stroke-dasharray: 7 3; }
-.arrow.test polygon { fill: var(--test); }
+.arrow path { fill: none; stroke: var(--c); stroke-width: 1.6; }
+.arrow polygon { fill: var(--c); }
+.arrow.t-teste path, .arrow.t-cite path { stroke-dasharray: 7 3; }
+.arrow.t-genere path { stroke-dasharray: 2 3; }
 
 #tree ul { list-style: none; margin: 0; padding-left: 18px; } #tree > ul { padding-left: 0; }
 #tree li { margin: 3px 0; } #tree summary { cursor: pointer; font-weight: 600; }

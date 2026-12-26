@@ -143,6 +143,33 @@ def path_links(path, language, text, known):
                 break
 
 
+# Quand deux fichiers sont liés de plusieurs façons, la première de la liste est la plus parlante.
+LINK_TYPES = ("herite", "import", "charge", "lance", "utilise", "cite")
+# Ce qui suit ":", "extends" ou "implements" dans une déclaration (Swift, Kotlin, Java).
+INHERITANCE = re.compile(
+    r"\b(?:class|struct|enum|interface|object|record|actor|protocol|extension)\s+[\w.]+(?:<[^>{\n]*>)?"
+    r"(?:[ \t]*\([^{}]{0,300}?\))?\s*(?::|\bextends\b|\bimplements\b)([^{\n]{0,300})")
+PYTHON_RUNS = re.compile(r"subprocess|os\.system|os\.exec|Popen|\brun\(|check_call|check_output|runpy")
+
+
+def inherited_names(text):
+    return {name for clause in INHERITANCE.findall(text)
+            for name in re.findall(r"\b[A-Z]\w*", re.sub(r"\([^)]*\)", "", clause))}
+
+
+def runs_file(language, code, name):
+    """Vrai si le fichier nommé est exécuté, et pas seulement cité."""
+    escaped = re.escape(name)
+    if language == "Shell":
+        return bool(re.search(
+            r"(?:^|[;&|(])[ \t]*(?:(?:exec|sudo)[ \t]+)?(?:(?:bash|sh|zsh|source|\.|python3?|node)[ \t]+"
+            r"(?:-\S+[ \t]+)*)?[\"']?(?:\$\{?\w+\}?/|\./)?" + escaped, code, re.M))
+    lines = code.split("\n")
+    # La ligne précédente compte : un appel est souvent coupé avant ses arguments.
+    return any(name in line and PYTHON_RUNS.search("\n".join(lines[max(i - 1, 0):i + 1]))
+               for i, line in enumerate(lines))
+
+
 def type_links(sources):
     """Un fichier qui cite un type déclaré dans un seul autre fichier en dépend."""
     owners, cleaned, packages = {}, {}, {}
@@ -158,6 +185,7 @@ def type_links(sources):
             owners.setdefault((family, name), set()).add(path)
     for path, (family, text) in cleaned.items():
         imported = {name: package for package, name in IMPORTED_TYPE.findall(text)}
+        parents = inherited_names(text)
         # "@State" est une annotation du langage, pas un type du projet.
         for word in set(re.findall(r"(?<![@\w])[A-Z]\w*", text)):
             files = owners.get((family, word), ())
@@ -168,7 +196,7 @@ def type_links(sources):
             # Importé d'ailleurs : c'est un homonyme venu d'une bibliothèque.
             if family == "JVM" and imported.get(word, packages[owner]) != packages[owner]:
                 continue
-            yield path, owner
+            yield path, owner, "herite" if word in parents else "import" if word in imported else "utilise"
 
 
 def free_name_links(sources):
@@ -195,7 +223,7 @@ def free_name_links(sources):
             # En Go, un programme ne voit pas ce que déclarent les fichiers de test.
             if owner.endswith("_test.go") and not path.endswith("_test.go"):
                 continue
-            yield path, owner
+            yield path, owner, "utilise"
 
 
 def mention_links(sources):
@@ -208,7 +236,9 @@ def mention_links(sources):
         pattern = {"Python": QUOTED_FILE, "Shell": SHELL_FILE}.get(language)
         if not pattern:
             continue
-        for name in set(pattern.findall(COMMENT_LINE.sub("", text))):
+        code = COMMENT_LINE.sub("", text)
+        for name in set(pattern.findall(code)):
+            written = name
             name = re.sub(r"^\$\{?\w+\}?/", "", name)
             # Adresse web ou fichier du système : hors du projet.
             if name.startswith("/"):
@@ -220,7 +250,7 @@ def mention_links(sources):
             if not target and len(same_name) == 1 and ("/" + same_name[0]).endswith(ending):
                 target = same_name[0]
             if target in same_name:
-                yield path, target
+                yield path, target, "lance" if runs_file(language, code, written) else "cite"
 
 
 def go_links(sources, go_modules):
@@ -241,19 +271,27 @@ def go_links(sources, go_modules):
                 package = alias or posixpath.basename(imported)
                 for name in re.findall(rf"\b{re.escape(package)}\.([A-Z]\w*)", text):
                     if (folder, name) in declared:
-                        yield path, declared[(folder, name)]
+                        yield path, declared[(folder, name)], "import"
 
 
 def find_links(sources):
-    """sources : chemin -> (langage, texte). Renvoie des couples (de, vers) triés."""
-    links = {*type_links(sources), *free_name_links(sources), *mention_links(sources)}
+    """sources : chemin -> (langage, texte). Renvoie des triplets (de, vers, type) triés."""
+    links = [*type_links(sources), *free_name_links(sources), *mention_links(sources)]
     for path, (language, text) in sources.items():
-        links.update((path, target) for target in path_links(path, language, text, sources))
+        for target in path_links(path, language, text, sources):
+            kind = "import"
+            if language == "HTML":
+                kind = "cite" if target.endswith(".html") else "charge"
+            links.append((path, target, kind))
     go_modules = {}
     for path, (_, text) in sources.items():
         if posixpath.basename(path) == "go.mod":
             name = re.search(r"^module\s+(\S+)", text, re.M)
             if name:
                 go_modules[posixpath.dirname(path)] = name.group(1)
-    links.update(go_links(sources, go_modules))
-    return sorted((a, b) for a, b in links if a != b)
+    links.extend(go_links(sources, go_modules))
+    best = {}
+    for a, b, kind in sorted(links, key=lambda link: LINK_TYPES.index(link[2])):
+        if a != b:
+            best.setdefault((a, b), kind)
+    return sorted((a, b, kind) for (a, b), kind in best.items())

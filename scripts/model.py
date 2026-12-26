@@ -67,6 +67,7 @@ KNOWN_FOLDERS = {
     "scripts": "Petits programmes d'aide, lancés à la main.",
 }
 # Écrits par des outils : ils n'apprennent rien à un lecteur extérieur.
+LINK_ORDER = ("herite", "import", "charge", "lance", "utilise", "cite", "genere")
 LOCK_FILES = {"package-lock.json", "go.sum", "flake.lock", "uv.lock", "yarn.lock"}
 
 # Noms de dossiers qui ne disent rien sans leur parent.
@@ -166,6 +167,20 @@ def block_links(blocks, dependencies):
     owner = {file["path"]: block["path"] for block in blocks for file in files_of(block)}
     links = {(owner.get(d["from"]), owner.get(d["to"])) for d in dependencies}
     return sorted((a, b) for a, b in links if a and b and a != b)
+
+
+def link_types(blocks, dependencies, tree):
+    """Couple de blocs -> types des liens entre leurs fichiers, y compris « génère »."""
+    owner = {file["path"]: block["path"] for block in blocks for file in files_of(block)}
+    found = [(d["from"], d["to"], d.get("type", "import")) for d in dependencies]
+    found += [(file["origin"]["source"], file["path"], "genere")
+              for file in all_files(tree) if "source" in file.get("origin", {})]
+    types = {}
+    for source, target, kind in found:
+        pair = owner.get(source), owner.get(target)
+        if all(pair) and pair[0] != pair[1]:
+            types.setdefault(pair, set()).add(kind)
+    return types
 
 
 def levels(nodes, links):
@@ -357,6 +372,9 @@ def build_model(data, descriptions):
     return {
         "zones": zones,
         "blocks": blocks,
-        "links": [{"from": a, "to": b, "kind": "test" if roles[a] == "test" else "code"} for a, b in links],
+        # Les liens « génère » ne changent pas les rôles : ils s'ajoutent après coup.
+        "links": [{"from": a, "to": b, "kind": "test" if roles[a] == "test" else "code",
+                   "types": ["teste"] if roles[a] == "test" else sorted(kinds, key=LINK_ORDER.index)}
+                  for (a, b), kinds in sorted(link_types(nodes, data["dependencies"], data["tree"]).items())],
         "roles": [{"id": role, "title": title} for role, (title, _) in ROLES.items() if role not in ("alone", "generated")],
     }

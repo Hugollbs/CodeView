@@ -24,7 +24,7 @@ Les dossiers de compilation ou de dépendances (`bin`, `build`, `dist`, `node_mo
 
 ### Liens
 
-Chaque flèche va d'un fichier vers celui dont il a besoin, des points d'entrée (à gauche) jusqu'au socle (à droite).
+Chaque flèche va d'un fichier vers celui dont il a besoin, des points d'entrée (à gauche) jusqu'au socle (à droite). Sa couleur dit le type du lien, et chaque type a son bouton pour le masquer : importe, hérite ou implémente, utilise (déduit d'un nom cité), charge, lance, cite, génère, teste. Une flèche « génère » va au contraire de la source vers le fichier produit.
 
 ![Onglet Liens : les flèches qui partent du module « transformation » sont mises en évidence](docs/liens.webp)
 

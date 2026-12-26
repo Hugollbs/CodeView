@@ -19,7 +19,7 @@ const ORIGINS = {
 
 /* Comme dans PlanteBar : le survol explique, le clic fige, un second clic libère. */
 let active = null, pinned = null, tab = "overview";
-const hidden = new Set(["test"]);
+const hidden = new Set(["teste"]);
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -28,8 +28,37 @@ function el(tag, className, text) {
   return node;
 }
 
+// Type -> bouton, intitulé vu de la source, intitulé vu de la cible.
+const LINK_TYPES = {
+  import: ["Importe", "Importe", "Importé par"],
+  herite: ["Hérite", "Hérite de ou implémente", "Repris par héritage par"],
+  utilise: ["Utilise", "Utilise", "Utilisé par"],
+  charge: ["Charge", "Charge", "Chargé par"],
+  lance: ["Lance", "Lance", "Lancé par"],
+  cite: ["Cite", "Cite", "Cité par"],
+  genere: ["Génère", "Génère", "Généré à partir de"],
+  teste: ["Teste", "Teste", "Testé par"],
+};
+
+/* Le premier type du lien qui n'est pas masqué : il donne la couleur de la flèche. */
+function shownType(link) {
+  return link.types.find(type => !hidden.has(type));
+}
+
+function drawFilters() {
+  for (const [type, [label]] of Object.entries(LINK_TYPES)) {
+    if (!project.links.some(l => l.types.includes(type))) continue;
+    const button = el("button", "t-" + type);
+    button.type = "button";
+    button.dataset.kind = type;
+    button.setAttribute("aria-pressed", !hidden.has(type));
+    button.append(el("i"), label);
+    $("filters").append(button);
+  }
+}
+
 function visibleLinks() {
-  return tab === "links" ? project.links.filter(l => !hidden.has(l.kind)) : project.links;
+  return tab === "links" ? project.links.filter(l => shownType(l)) : project.links;
 }
 
 function makeBlock(block) {
@@ -112,8 +141,11 @@ function showPanel() {
     if (ORIGINS[block.origin]) panel.append(el("p", "origin", ORIGINS[block.origin]));
     const links = visibleLinks();
     const other = id => row(blocks.get(id).name, blocks.get(id).text, id);
-    section(panel, "S'appuie sur", links.filter(l => l.from === block.id).map(l => other(l.to)));
-    section(panel, "Sert à", links.filter(l => l.to === block.id).map(l => other(l.from)));
+    for (const [type, [, outgoing, incoming]] of Object.entries(LINK_TYPES)) {
+      const typed = links.filter(l => l.types.includes(type));
+      section(panel, outgoing, typed.filter(l => l.from === block.id).map(l => other(l.to)));
+      section(panel, incoming, typed.filter(l => l.to === block.id).map(l => other(l.from)));
+    }
     for (const made of block.generates || []) {
       section(panel, `${made.source.split("/").pop()} génère ${made.files.length} fichier${made.files.length > 1 ? "s" : ""}`,
         made.files.map(f => row(f.path.split("/").pop(), `${f.tool} · ${f.path}`)));
@@ -247,7 +279,7 @@ function drawArrow(route) {
   }
   line.setAttribute("d", d + curve(from, last, out, into));
   head.setAttribute("points", `${end.x},${end.y} ${last.x},${end.y - 3.5} ${last.x},${end.y + 3.5}`);
-  group.setAttribute("class", "arrow " + link.kind);
+  group.setAttribute("class", "arrow t-" + shownType(link));
   group.dataset.from = link.from;
   group.dataset.to = link.to;
   group.append(line, head);
@@ -260,11 +292,12 @@ function breakable(name) {
 }
 
 function drawLinks() {
-  const graph = $("graph"), links = project.links.filter(l => !hidden.has(l.kind));
+  const graph = $("graph"), links = project.links.filter(l => shownType(l));
   graph.replaceChildren();
   const used = new Set(links.flatMap(l => [l.from, l.to]));
   // Un modèle ou une grammaire n'importe rien : sans colonne à part, on ne pourrait pas cliquer dessus.
-  const makers = project.blocks.filter(b => b.generates && !used.has(b.id)).map(b => b.id);
+  const colored = new Set(project.roles.map(role => role.id));
+  const makers = project.blocks.filter(b => b.generates && !colored.has(b.role)).map(b => b.id);
   if (!links.length && !makers.length) {
     graph.append(el("p", "", "Aucun lien à afficher entre les fichiers de ce projet."));
     return;
@@ -272,6 +305,10 @@ function drawLinks() {
   const roles = project.roles.map(role => ({ role, ids: project.blocks.filter(b => b.role === role.id && used.has(b.id)).map(b => b.id) }))
     .filter(c => c.ids.length);
   if (makers.length) roles.unshift({ role: { title: "Génère du code" }, ids: makers });
+  // Cible d'un seul lien « génère » : elle n'a pas de rôle, mais sa flèche a besoin d'un bloc.
+  const placed = new Set(roles.flatMap(c => c.ids));
+  const rest = [...used].filter(id => !placed.has(id));
+  if (rest.length) roles.push({ role: { title: "Code généré" }, ids: rest });
   // Les tests appellent tout le reste : à gauche, leurs flèches vont dans le même sens que les autres.
   roles.sort((a, b) => (b.role.id === "test") - (a.role.id === "test"));
   const columns = orderColumns(roles.map(c => c.ids), links);
@@ -309,6 +346,7 @@ function show(name) {
 }
 
 for (const button of document.querySelectorAll("[role=tab]")) button.addEventListener("click", () => show(button.dataset.tab));
+drawFilters();
 for (const button of document.querySelectorAll("[data-kind]")) button.addEventListener("click", event => {
   event.stopPropagation();
   const kind = button.dataset.kind;

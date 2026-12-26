@@ -368,7 +368,7 @@ def find_dependencies(root, files, warnings):
                 target = same_name[0] if len(same_name) == 1 and not standard else None
             if target and target != path:
                 links.add((path, target))
-    return [{"from": a, "to": b} for a, b in sorted(links)]
+    return [{"from": a, "to": b, "type": "import"} for a, b in sorted(links)]
 
 
 def read_sources(root, files):
@@ -419,7 +419,7 @@ def scan(root):
             node["doc"] = header_comment(text)
     annotate(files, sources)
     dependencies = find_dependencies(root, files, warnings)
-    dependencies += [{"from": a, "to": b} for a, b in find_links(sources)]
+    dependencies += [{"from": a, "to": b, "type": kind} for a, b, kind in find_links(sources)]
     return {
         "generator": GENERATOR,
         "name": root.name,
