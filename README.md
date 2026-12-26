@@ -16,6 +16,12 @@ Les fichiers et dossiers sont rangés par zones, chacun avec une phrase simple s
 
 Le code écrit par des outils est mis à part, dans une zone « Généré », pour ne pas noyer le reste.
 
+### Code généré : par quoi, et pourquoi
+
+Dans « Tous les fichiers », chaque fichier généré indique l'outil qui l'a produit, à quoi il sert et, quand elle est retrouvée, sa source. Dans « Liens », cliquer sur une source (un modèle, une grammaire) liste les fichiers qui en sont tirés. Les outils reconnus : Xtext, Xtend, Eclipse EMF, Gradle, Room et les gestionnaires de paquets courants. Sans indice, la page indique « outil non identifié ».
+
+Les dossiers de compilation ou de dépendances (`bin`, `build`, `dist`, `node_modules`…) sont listés avec leur nombre de fichiers, sans détailler leur contenu.
+
 ### Liens
 
 Chaque flèche va d'un fichier vers celui dont il a besoin, des points d'entrée (à gauche) jusqu'au socle (à droite).

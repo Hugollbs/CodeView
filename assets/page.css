@@ -21,6 +21,7 @@ aside h2 { margin: 0 0 8px; font-size: 17px; line-height: 1.3; overflow-wrap: an
 aside p { margin: 0 0 8px; overflow-wrap: anywhere; }
 aside h3 { margin: 18px 0 4px; font-size: 11px; font-weight: 400; color: var(--muted); }
 aside .origin { font-size: 11px; color: var(--muted); }
+#panel { overflow-wrap: anywhere; }
 aside .missing { color: var(--warning); }
 aside .row { display: block; width: 100%; margin: 0 -8px; padding: 5px 8px; background: none; border: 0; border-radius: 6px; }
 aside button.row:hover { background: var(--surface); }
@@ -74,6 +75,7 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4p
 #tree ul { list-style: none; margin: 0; padding-left: 18px; } #tree > ul { padding-left: 0; }
 #tree li { margin: 3px 0; } #tree summary { cursor: pointer; font-weight: 600; }
 #tree .note { margin-left: 8px; font-weight: 400; color: var(--muted); }
+#tree .made { margin-left: 8px; font-weight: 400; font-style: italic; color: var(--muted); }
 
 @media (max-width: 760px) {
   body { height: auto; min-height: 100vh; }

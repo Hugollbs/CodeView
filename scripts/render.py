@@ -17,8 +17,13 @@ ASSETS = Path(__file__).resolve().parent.parent / "assets"
 def render_tree(nodes, notes, depth=0):
     items = []
     for node in nodes:
-        note = explain(node, notes)[0]
+        note, source = explain(node, notes)
+        origin = node.get("origin")
+        # Sans texte de Claude, l'explication d'un fichier généré est déjà son origine.
+        if origin and source != "claude":
+            note = ""
         note_html = f"<span class='note'>{escape(note)}</span>" if note else ""
+        note_html += origin_note(node)
         if node["type"] == "dir":
             opened = " open" if depth == 0 else ""
             items.append(
@@ -28,6 +33,26 @@ def render_tree(nodes, notes, depth=0):
         else:
             items.append(f"<li>{escape(node['name'])}{note_html}</li>")
     return "<ul>" + "".join(items) + "</ul>"
+
+
+def origin_note(node):
+    """Qui a produit un fichier ou un dossier de sortie, et pourquoi."""
+    if "origin" in node:
+        origin = node["origin"]
+        source = f" Source : {origin['source']}." if "source" in origin else ""
+        text = f"Généré par {origin['tool']}. {origin['why']}{source}"
+    else:
+        return ""
+    return f"<span class='made'>{escape(text)}</span>"
+
+
+def render_outputs(outputs):
+    """Dossiers que la compilation ou l'installation remplit : une ligne chacun, sans leur contenu."""
+    items = "".join(
+        f"<li>{escape(o['path'])}/<span class='made'>Rempli par {escape(o['output']['by'])} : "
+        f"{o['output']['files']} fichiers, non détaillés. Ils se recréent au besoin.</span></li>"
+        for o in outputs)
+    return f"<h3>Dossiers de sortie</h3><ul>{items}</ul>" if items else ""
 
 
 def all_paths(nodes):
@@ -70,6 +95,7 @@ def render(data, notes=None):
     warnings = "".join(f"<li>{escape(w)}</li>" for w in data["warnings"])
     warnings = f"<h3>Avertissements du relevé</h3><ul>{warnings}</ul>" if warnings else ""
     tree = render_tree(data["tree"], descriptions) if data["tree"] else "<p>Projet vide.</p>"
+    tree += render_outputs(data.get("outputs", []))
     css = (ASSETS / "page.css").read_text(encoding="utf-8")
     script = (ASSETS / "page.js").read_text(encoding="utf-8")
     return PAGE_HEADER + f"""<meta name="viewport" content="width=device-width, initial-scale=1">

@@ -114,6 +114,10 @@ function showPanel() {
     const other = id => row(blocks.get(id).name, blocks.get(id).text, id);
     section(panel, "S'appuie sur", links.filter(l => l.from === block.id).map(l => other(l.to)));
     section(panel, "Sert à", links.filter(l => l.to === block.id).map(l => other(l.from)));
+    for (const made of block.generates || []) {
+      section(panel, `${made.source.split("/").pop()} génère ${made.files.length} fichier${made.files.length > 1 ? "s" : ""}`,
+        made.files.map(f => row(f.path.split("/").pop(), `${f.tool} · ${f.path}`)));
+    }
     if (block.files) {
       const rows = block.files.map(f => row(f.name, f.text));
       if (block.fileCount > block.files.length) rows.push(row(`et ${block.fileCount - block.files.length} autres fichiers`));
@@ -160,7 +164,9 @@ function orderColumns(columns, links) {
   for (let pass = 0; pass < 8; pass++) columns.forEach((column, i) => {
     const height = new Map();
     for (const c of columns) c.forEach((id, rank) => height.set(id, (rank + .5) / c.length));
-    const target = id => near.get(id).reduce((sum, n) => sum + height.get(n), 0) / near.get(id).length;
+    // Un bloc qui ne fait que générer du code n'a pas de voisin : il garde sa place.
+    const target = id => near.has(id)
+      ? near.get(id).reduce((sum, n) => sum + height.get(n), 0) / near.get(id).length : height.get(id);
     columns[i] = column.map((id, rank) => ({ id, rank, y: target(id) }))
       .sort((a, b) => a.y - b.y || a.rank - b.rank).map(x => x.id);
   });
@@ -256,13 +262,16 @@ function breakable(name) {
 function drawLinks() {
   const graph = $("graph"), links = project.links.filter(l => !hidden.has(l.kind));
   graph.replaceChildren();
-  if (!links.length) {
+  const used = new Set(links.flatMap(l => [l.from, l.to]));
+  // Un modèle ou une grammaire n'importe rien : sans colonne à part, on ne pourrait pas cliquer dessus.
+  const makers = project.blocks.filter(b => b.generates && !used.has(b.id)).map(b => b.id);
+  if (!links.length && !makers.length) {
     graph.append(el("p", "", "Aucun lien à afficher entre les fichiers de ce projet."));
     return;
   }
-  const used = new Set(links.flatMap(l => [l.from, l.to]));
   const roles = project.roles.map(role => ({ role, ids: project.blocks.filter(b => b.role === role.id && used.has(b.id)).map(b => b.id) }))
     .filter(c => c.ids.length);
+  if (makers.length) roles.unshift({ role: { title: "Génère du code" }, ids: makers });
   // Les tests appellent tout le reste : à gauche, leurs flèches vont dans le même sens que les autres.
   roles.sort((a, b) => (b.role.id === "test") - (a.role.id === "test"));
   const columns = orderColumns(roles.map(c => c.ids), links);

@@ -98,6 +98,8 @@ def explain(node, descriptions):
         return descriptions[node["path"]], "claude"
     if node.get("sensitive"):
         return SENSITIVE_TEXT, "known"
+    if node.get("origin"):
+        return f"Généré par {node['origin']['tool']}. {node['origin']['why']}", "known"
     if is_generated(node):
         return GENERATED_TEXT, "known"
     if node.get("doc"):
@@ -241,6 +243,31 @@ def describe_block(node, role, descriptions, same_name=False):
     return block
 
 
+def all_files(nodes):
+    for node in nodes:
+        if node["type"] == "file":
+            yield node
+        else:
+            yield from all_files(node["children"])
+
+
+def generated_by_block(tree, blocks):
+    """Bloc -> fichiers sources qu'il contient, chacun avec les fichiers qui en sont tirés."""
+    outputs = {}
+    for file in all_files(tree):
+        source = file.get("origin", {}).get("source")
+        if source:
+            outputs.setdefault(source, []).append({"path": file["path"], "tool": file["origin"]["tool"]})
+    result = {}
+    for block in blocks:
+        inside = block["path"] + "/"
+        found = [{"source": source, "files": files} for source, files in sorted(outputs.items())
+                 if source == block["path"] or (block["type"] == "dir" and source.startswith(inside))]
+        if found:
+            result[block["path"]] = found
+    return result
+
+
 def common_prefix(names):
     """Début partagé par tous les noms de modules pointés, ou une chaîne vide."""
     # Le dernier mot est écarté : il doit toujours rester un nom à afficher.
@@ -320,6 +347,10 @@ def build_model(data, descriptions):
     names = [node["name"] for node in nodes]
     blocks = [describe_block(node, roles[node["path"]], descriptions, names.count(node["name"]) > 1)
               for node in nodes]
+    generates = generated_by_block(data["tree"], nodes)
+    for block in blocks:
+        if block["id"] in generates:
+            block["generates"] = generates[block["id"]]
     prefix = common_prefix([block["name"] for block, node in zip(blocks, nodes) if node["type"] == "dir"])
     for block in blocks:
         block["shortName"] = block["name"].removeprefix(prefix)

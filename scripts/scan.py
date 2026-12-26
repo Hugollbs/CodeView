@@ -12,6 +12,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
+from generated import annotate
 from links import clean_comment, find_links, header_comment
 from summary import summarize
 
@@ -47,6 +48,15 @@ GENERATED_HEADER = re.compile(
     re.I | re.M)
 GENERATED_HEAD = 6_000
 GENERATED_HEADER_LINES = 10
+
+# Dossiers de sortie : montrés avec leur nombre de fichiers, sans jamais lire ni nommer leur contenu.
+OUTPUT_FOLDERS = {
+    "bin": "la compilation", "build": "la compilation", ".build": "la compilation", "target": "la compilation",
+    "dist": "la préparation d'une version à distribuer", "out": "la compilation",
+    "node_modules": "l'installation des bibliothèques",
+}
+# Au-delà, on arrête de compter : un dossier de dépendances peut être énorme.
+MAX_OUTPUT_FILES = 10_000
 
 # Leur contenu n'est jamais relevé, même un commentaire. Vaut aussi pour un dossier "secrets".
 SENSITIVE = re.compile(
@@ -224,7 +234,16 @@ def is_ignored(path):
     return path.is_dir() and path.name in IGNORED_DIRS
 
 
-def scan_tree(directory, root, warnings):
+def output_folder(directory, root):
+    count = 0
+    for _, _, names in os.walk(directory):
+        count += len(names)
+        if count >= MAX_OUTPUT_FILES:
+            break
+    return {"path": directory.relative_to(root).as_posix(), "output": {"files": min(count, MAX_OUTPUT_FILES), "by": OUTPUT_FOLDERS[directory.name]}}
+
+
+def scan_tree(directory, root, warnings, outputs=None):
     """Parcours récursif : un dossier contient des dossiers et des fichiers."""
     try:
         entries = sorted(directory.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
@@ -234,6 +253,8 @@ def scan_tree(directory, root, warnings):
     children = []
     for entry in entries:
         if is_ignored(entry):
+            if outputs is not None and entry.name in OUTPUT_FOLDERS and entry.is_dir() and not entry.is_symlink():
+                outputs.append(output_folder(entry, root))
             if entry.name in IGNORED_DIRS - {"__pycache__"} and entry.is_dir():
                 warnings.append(f"Dossier ignoré : {entry.relative_to(root).as_posix()}")
             continue
@@ -244,7 +265,7 @@ def scan_tree(directory, root, warnings):
             node["type"] = "dir"
             if (entry / ".git").exists():
                 node["repository"] = True
-            node["children"] = scan_tree(entry, root, warnings)
+            node["children"] = scan_tree(entry, root, warnings, outputs)
         elif entry.is_file():
             node["type"] = "file"
             node["language"] = language_of(entry)
@@ -357,7 +378,7 @@ def read_sources(root, files):
         if is_sensitive(node["path"]):
             node["sensitive"] = True
             continue
-        if node["lines"] is not None and (node["language"] or node["name"] == "go.mod"):
+        if node["lines"] is not None and (node["language"] or node["name"] == "go.mod" or node["name"].endswith(".genmodel")):
             try:
                 text = (root / node["path"]).read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -371,7 +392,8 @@ def scan(root):
     if not root.is_dir():
         raise NotADirectoryError(f"Ce n'est pas un dossier : {root}")
     warnings = []
-    tree = drop_ignored(root, scan_tree(root, root, warnings), warnings)
+    outputs = []
+    tree = drop_ignored(root, scan_tree(root, root, warnings, outputs), warnings)
     # Dans un dépôt, les dépôts imbriqués sont ses sous-modules : ils font partie du projet.
     nested = [] if (root / ".git").exists() else iter_folders(tree)
     repositories = [node["path"] for node in nested if node.get("repository")]
@@ -395,12 +417,14 @@ def scan(root):
         # Un Markdown commence par un titre et un JSON n'a pas de commentaire.
         elif node["language"] not in ("Markdown", "JSON", "LaTeX"):
             node["doc"] = header_comment(text)
+    annotate(files, sources)
     dependencies = find_dependencies(root, files, warnings)
     dependencies += [{"from": a, "to": b} for a, b in find_links(sources)]
     return {
         "generator": GENERATOR,
         "name": root.name,
         "tree": tree,
+        "outputs": outputs,
         "file_count": len(files),
         "languages": languages,
         "dependencies": dependencies,

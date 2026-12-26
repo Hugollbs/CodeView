@@ -41,7 +41,8 @@ Produit une page HTML qui explique l'utilité des fichiers d'un projet à un lec
    - Une phrase courte, dans la langue de l'utilisateur, sans jargon ; si un mot technique est inévitable, explique-le.
    - N'affirme que ce que tu as lu. Si le nom d'un fichier est ta seule source, ouvre le fichier : un nom trompe.
    - Une explication déjà présente dans le résumé (en-tête de l'auteur, rôle habituel) s'affiche toute seule. Remplace-la si elle est trop technique ou dans une autre langue.
-   - Le code généré par un outil est expliqué d'office : passe-le, et décris plutôt le fichier source dont il est tiré.
+   - Le code généré par un outil est expliqué d'office (outil, raison, source) : passe-le, et décris plutôt le fichier source dont il est tiré.
+   - Si l'outil est « non identifié » et que tu le connais avec certitude, écris-le dans la description de ce fichier ; sinon, laisse tel quel.
 
 4. Génère la page à la racine du projet analysé, sauf si l'utilisateur demande un autre endroit :
 
